@@ -1,4 +1,4 @@
-# Refresh seat data + send alerts every 15 minutes, Dec 15–31 2026.
+# Refresh seat data + send alerts every 15 minutes, Nov 30 – Dec 31 2026.
 #
 # Cron cannot express a date range, so a guard step skips every run outside
 # the window. Commits only when something actually changed.
@@ -31,16 +31,16 @@ jobs:
         with:
           node-version: 20
 
-      - name: Check date window (Dec 15–31 2026)
+      - name: Check date window (Nov 30 – Dec 31 2026)
         id: window
         run: |
           now=$(date -u +%Y%m%d)
-          if [ "$now" -ge 20261215 ] && [ "$now" -le 20261231 ]; then
+          if [ "$now" -ge 20261130 ] && [ "$now" -le 20261231 ]; then
             echo "run=true" >> "$GITHUB_OUTPUT"
-            echo "Inside the Dec 15-31 window."
+            echo "Inside the Nov 30 - Dec 31 window."
           else
             echo "run=false" >> "$GITHUB_OUTPUT"
-            echo "Outside the Dec 15-31 window — skipping."
+            echo "Outside the Nov 30 - Dec 31 window — skipping."
           fi
 
       - name: Fetch seat data
