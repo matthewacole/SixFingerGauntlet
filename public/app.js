@@ -135,16 +135,26 @@ function wireNotifyPanel() {
     msg.textContent = "";
 
     try {
-      const res = await fetch("/__test_notify", {
+      // Publish straight to ntfy from the browser — ntfy allows cross-origin
+      // POSTs, so this works on both the local preview and GitHub Pages
+      // (which is static and rejects POSTs to its own URLs entirely).
+      const res = await fetch(`https://ntfy.sh/${encodeURIComponent(topic)}`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ topic }),
+        headers: {
+          Title: "Doomsday Seat Finder",
+          Priority: "default",
+          Tags: "tada",
+        },
+        body: "Test notification — your seat alerts are wired up. 🎬",
       });
-      const out = await res.json();
 
-      if (!res.ok || !out.ok) {
-        throw new Error(out.error || `HTTP ${res.status}`);
+      if (!res.ok) {
+        const text = await res.text().catch(() => "");
+        throw new Error(`ntfy responded ${res.status}: ${text.slice(0, 120)}`);
       }
+
+      const ack = await res.json().catch(() => ({}));
+      if (!ack.id) throw new Error("ntfy did not confirm delivery");
 
       try { localStorage.setItem("doomsday.ntfyTopic", topic); } catch { /* ignore */ }
       setNotifyState("test delivered ✓");
