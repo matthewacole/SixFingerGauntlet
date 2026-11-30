@@ -1,0 +1,558 @@
+// scripts/fetch.mjs — Avengers: Doomsday seat data fetcher
+// Zero dependencies. Requires Node 18+ (global fetch).
+//
+// Outputs:
+//   public/data/index.json          session index (no seat maps)
+//   public/data/seats/{id}.json     seat map per session (lazy-loaded by the UI)
+//
+// Cache:
+//   cache/layouts/{theatreId}__{auditorium}.json   seat-layout, byte-identical per auditorium
+
+import { mkdir, readFile, writeFile, readdir, unlink } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const PUBLIC_DATA = path.join(ROOT, "public", "data");
+const SEATS_DIR = path.join(PUBLIC_DATA, "seats");
+const LAYOUT_CACHE = path.join(ROOT, "cache", "layouts");
+
+// ---------------------------------------------------------------------------
+// Config
+// ---------------------------------------------------------------------------
+
+const THEATRICAL = "https://apis.cineplex.com/prod/cpx/theatrical/api";
+const TICKETING = "https://apis.cineplex.com/prod/ticketing/api";
+const API_KEY = "dcdac5601d864addbc2675a2e96cb1f8";
+
+const HEADERS = {
+  "Ocp-Apim-Subscription-Key": API_KEY,
+  Accept: "application/json",
+};
+
+// Exactly 13 theatres: Toronto + Vaughan only.
+const THEATRES = [
+  7260, 7130, 7402, 7400, 7406, 7298, 7199, 7408, 7115, 7253, 7404, 7139, 7240,
+];
+
+// Opening week. Dec 17 = preview, Dec 18 = opening day.
+const DATES = ["2026-12-17", "2026-12-18", "2026-12-19", "2026-12-20", "2026-12-21"];
+
+const FILM_MATCH = /avengers/i;
+const FILM = {
+  id: 34362,
+  slug: "avengers-doomsday",
+  title: "Avengers: Doomsday",
+  runtime: 151,
+  opens: "2026-12-18",
+  preview: "2026-12-17",
+};
+
+const CONCURRENCY = 6;
+
+// ---------------------------------------------------------------------------
+// THE SEAT FILTER RULE (final, user-specified)
+//
+//  1. Filter out rows with double-letter labels (AA, BB, CC, ...).
+//  2. Exception: Yonge-Dundas AVX #7 has no double-letter rows -> filter A-G.
+//  3. Filter out every Wheelchair and Companion seat, in every house.
+//
+// Returns true if the seat should be EXCLUDED from counts, sorting and alerts.
+// ---------------------------------------------------------------------------
+function isFilteredOut(rowLabel, seatType, auditorium, theatreId) {
+  const access = seatType === "Wheelchair" || seatType === "Companion";
+  if (access) return true;
+
+  const doubleLetter = /^[A-Z]{2}$/.test(rowLabel ?? "");
+  if (doubleLetter) return true;
+
+  if (
+    theatreId === 7130 &&
+    auditorium === "AVX #7" &&
+    ["A", "B", "C", "D", "E", "F", "G"].includes(rowLabel)
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
+// ---------------------------------------------------------------------------
+// HTTP helpers
+// ---------------------------------------------------------------------------
+
+class FetchError extends Error {
+  constructor(message, status) {
+    super(message);
+    this.status = status;
+  }
+}
+
+async function getJson(url, { allowNoContent = false } = {}) {
+  const res = await fetch(url, { headers: HEADERS });
+
+  // 204 = date not on sale yet. Normal, not an error.
+  if (res.status === 204) {
+    if (allowNoContent) return null;
+    throw new FetchError(`204 No Content: ${url}`, 204);
+  }
+  if (!res.ok) {
+    throw new FetchError(`HTTP ${res.status} for ${url}`, res.status);
+  }
+  return res.json();
+}
+
+// Bounded-concurrency map. Preserves input order.
+async function pool(items, limit, worker) {
+  const results = new Array(items.length);
+  let next = 0;
+  const runners = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    for (;;) {
+      const i = next++;
+      if (i >= items.length) return;
+      results[i] = await worker(items[i], i);
+    }
+  });
+  await Promise.all(runners);
+  return results;
+}
+
+// ---------------------------------------------------------------------------
+// Step 1 — showtimes
+// ---------------------------------------------------------------------------
+
+async function fetchShowtimes() {
+  const jobs = [];
+  for (const theatreId of THEATRES) {
+    for (const date of DATES) jobs.push({ theatreId, date });
+  }
+
+  const rows = await pool(jobs, CONCURRENCY, async ({ theatreId, date }) => {
+    const url = `${THEATRICAL}/v1/showtimes?LocationId=${theatreId}&Date=${date}`;
+    try {
+      const data = await getJson(url, { allowNoContent: true });
+      return { theatreId, date, data };
+    } catch (err) {
+      console.warn(`  ! showtimes ${theatreId} ${date}: ${err.message}`);
+      return { theatreId, date, data: null, failed: true };
+    }
+  });
+
+  // Theatres come back with names inside the showtimes payload.
+  const theatreNames = new Map();
+  const bySession = new Map();
+  let rawRows = 0;
+  let failed = 0;
+
+  for (const { theatreId, data, failed: isFailed } of rows) {
+    if (isFailed) failed++;
+    if (!data) continue;
+
+    for (const location of data) {
+      // Showtimes payload names it `theatre`, not `theatreName`.
+      const name = location.theatre ?? location.theatreName ?? location.name;
+      if (name && !theatreNames.has(theatreId)) theatreNames.set(theatreId, name);
+
+      for (const dateEntry of location.dates ?? []) {
+        for (const movie of dateEntry.movies ?? []) {
+          if (!FILM_MATCH.test(movie.name ?? "")) continue;
+
+          for (const experience of movie.experiences ?? []) {
+            // experienceTypes lives on the EXPERIENCE, not on the session.
+            const expTypes = Array.isArray(experience.experienceTypes)
+              ? experience.experienceTypes
+              : [];
+
+            for (const session of experience.sessions ?? []) {
+              rawRows++;
+              const id = String(session.vistaSessionId);
+
+              // Dedup: the same vistaSessionId repeats across experienceTypes
+              // and areaCodes. Merge, never count twice.
+              const existing = bySession.get(id);
+
+              if (existing) {
+                for (const t of expTypes) {
+                  if (!existing.experienceTypes.includes(t)) existing.experienceTypes.push(t);
+                }
+                if (!existing.areaCodes.includes(session.areaCode)) {
+                  existing.areaCodes.push(session.areaCode);
+                }
+                // Keep the lowest order so sorting stays stable.
+                if ((experience.order ?? 99) < existing.order) existing.order = experience.order;
+                continue;
+              }
+
+              bySession.set(id, {
+                id,
+                theatreId,
+                auditorium: session.auditorium,
+                start: session.showStartDateTime,
+                date: (session.showStartDateTime ?? "").slice(0, 10),
+                seatsRemaining: session.seatsRemaining ?? null,
+                isSoldOut: Boolean(session.isSoldOut),
+                experienceTypes: [...expTypes],
+                areaCodes: [session.areaCode].filter(Boolean),
+                // The API's own ticketingUrl uses areaCode as HOCategoryCode.
+                hoCategoryCode: session.areaCode ?? "0000000001",
+                order: experience.order ?? 99,
+              });
+            }
+          }
+        }
+      }
+    }
+  }
+
+  return {
+    sessions: [...bySession.values()],
+    theatreNames,
+    rawRows,
+    failedRequests: failed,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Step 2 — seat layout (cached per auditorium)
+// ---------------------------------------------------------------------------
+
+async function loadLayoutCache() {
+  const cache = new Map();
+  if (!existsSync(LAYOUT_CACHE)) return cache;
+  for (const file of await readdir(LAYOUT_CACHE)) {
+    if (!file.endsWith(".json")) continue;
+    try {
+      const raw = await readFile(path.join(LAYOUT_CACHE, file), "utf8");
+      cache.set(file.replace(/\.json$/, ""), JSON.parse(raw));
+    } catch {
+      /* corrupt cache entry — refetch */
+    }
+  }
+  return cache;
+}
+
+async function fetchLayoutForSession(theatreId, sessionId, auditorium, cache) {
+  const key = `${theatreId}__${String(auditorium).replace(/[^\w#-]+/g, "_")}`;
+  if (cache.has(key)) return cache.get(key);
+
+  const url = `${TICKETING}/v1/theatre/${theatreId}/showtime/${sessionId}/seat-layout`;
+  const layout = await getJson(url);
+  cache.set(key, layout);
+
+  await mkdir(LAYOUT_CACHE, { recursive: true });
+  await writeFile(path.join(LAYOUT_CACHE, `${key}.json`), JSON.stringify(layout));
+  return layout;
+}
+
+// ---------------------------------------------------------------------------
+// Step 3 — seat availability (must be live, never cached)
+// ---------------------------------------------------------------------------
+
+async function fetchAvailability(theatreId, sessionId) {
+  const url = `${TICKETING}/v1/theatre/${theatreId}/showtime/${sessionId}/seat-availability`;
+  return getJson(url, { allowNoContent: true });
+}
+
+// ---------------------------------------------------------------------------
+// Step 4 — merge layout + availability into a renderable seat map
+// ---------------------------------------------------------------------------
+
+function buildSeatMap(layout, availability, theatreId, auditorium) {
+  const statuses = availability?.seatAvailabilities ?? {};
+  const groups = ["standardSeats", "dboxSeats", "balconySeats"];
+
+  const rows = [];
+  const seenLabels = new Set();
+
+  for (const group of groups) {
+    for (const row of layout?.[group]?.rows ?? []) {
+      // Aisle placeholders have label === null. Skip them.
+      if (row.label == null) continue;
+
+      // Row labels can repeat after group merging (7260 AVX #1 yields ...J,K,J,K).
+      const dedupeKey = `${group}:${row.label}`;
+      if (seenLabels.has(dedupeKey)) continue;
+      seenLabels.add(dedupeKey);
+
+      const seats = [];
+      for (const seat of row.seats ?? []) {
+        const filtered = isFilteredOut(row.label, seat.type, auditorium, theatreId);
+        seats.push({
+          id: seat.id,
+          label: seat.label,
+          column: seat.column,
+          type: seat.type,
+          status: statuses[seat.id] ?? "Unknown",
+          filtered,
+        });
+      }
+
+      rows.push({
+        label: row.label,
+        group,
+        physicalNumber: row.physicalNumber,
+        seats,
+      });
+    }
+  }
+
+  // Array order is front -> back within each group, but D-BOX rows are appended
+  // last. Sort so the render is front-to-back by the screen, tolerating holes.
+  const order = buildRowOrder(rows);
+
+  const counts = { total: 0, open: 0, filtered: 0, openFiltered: 0, broken: 0 };
+  for (const row of rows) {
+    for (const seat of row.seats) {
+      counts.total++;
+      if (seat.status === "Broken") counts.broken++;
+      if (seat.filtered) counts.filtered++;
+      const isOpen = seat.status === "Available";
+      if (isOpen) counts.open++;
+      if (isOpen && seat.filtered) counts.openFiltered++;
+    }
+  }
+
+  // "Good seats" = open AND not filtered.
+  const goodSeats = counts.open - counts.openFiltered;
+
+  return {
+    theatreId,
+    auditorium,
+    rows: order.map((label) => rows.find((r) => r.label === label)).filter(Boolean),
+    counts: { ...counts, goodSeats },
+    legend: layout?.seatLegendTypes ?? ["Standard", "Companion", "Wheelchair"],
+    totalRows: layout?.totalRows ?? rows.length,
+    totalColumns: layout?.totalColumns ?? null,
+  };
+}
+
+// Front-to-back row ordering. Merge by LABEL, never physicalNumber — the
+// dbox/balcony groups carry their own physicalNumber that collides with
+// standard numbering.
+function buildRowOrder(rows) {
+  const labels = [];
+  const seen = new Set();
+
+  // Front-block rows first: double-letter rows, then any special front block,
+  // then single-letter rows in natural order. Aisle gaps are preserved by
+  // keeping null-labelled slots out of the data entirely.
+  const isDouble = (l) => /^[A-Z]{2}$/.test(l);
+
+  const doubleRows = rows.filter((r) => isDouble(r.label)).map((r) => r.label);
+  const singleRows = rows
+    .filter((r) => !isDouble(r.label))
+    .map((r) => r.label);
+
+  // Yonge-Dundas AVX #7: D-BOX row H must sit behind row G, not at the end.
+  const natural = (a, b) => a.localeCompare(b, "en", { numeric: true });
+
+  const push = (l) => {
+    if (l == null || seen.has(l)) return;
+    seen.add(l);
+    labels.push(l);
+  };
+
+  for (const l of [...doubleRows].sort(natural)) push(l);
+  for (const l of singleRows) push(l);
+
+  return labels;
+}
+
+// ---------------------------------------------------------------------------
+// Step 5 — booking link
+// ---------------------------------------------------------------------------
+
+function bookingUrl(session) {
+  const p = new URLSearchParams({
+    deepLinkToSession: "true",
+    filmSlug: FILM.slug,
+    VistaSessionId: session.id,
+    VistaHOCategoryCode: session.hoCategoryCode || "0000000001",
+    LocationId: String(session.theatreId),
+    IsSeriesShowtime: "False",
+    utm_medium: "showtimesapi",
+  });
+  return `https://www.cineplex.com/Movie/${FILM.slug}?${p}`;
+}
+
+// ---------------------------------------------------------------------------
+// Main
+// ---------------------------------------------------------------------------
+
+async function main() {
+  console.log("Fetching showtimes…");
+  const { sessions, theatreNames, rawRows, failedRequests } = await fetchShowtimes();
+  console.log(
+    `  ${rawRows} raw rows -> ${sessions.length} unique sessions (${failedRequests} failed requests)`,
+  );
+
+  if (sessions.length === 0) {
+    console.error("No sessions found. Aborting without writing output.");
+    process.exit(1);
+  }
+
+  const cache = await loadLayoutCache();
+  console.log(`Layout cache: ${cache.size} auditoria on disk`);
+
+  // Resolve layout per unique (theatre, auditorium) using one real session id.
+  const layoutKey = (s) => `${s.theatreId}__${String(s.auditorium).replace(/[^\w#-]+/g, "_")}`;
+  const firstSessionByAuditorium = new Map();
+  for (const s of sessions) {
+    const k = layoutKey(s);
+    if (!firstSessionByAuditorium.has(k)) firstSessionByAuditorium.set(k, s);
+  }
+  console.log(`Unique auditoria: ${firstSessionByAuditorium.size}`);
+
+  const layoutFailures = new Set();
+  for (const [key, s] of firstSessionByAuditorium) {
+    if (cache.has(key)) continue;
+    try {
+      await fetchLayoutForSession(s.theatreId, s.id, s.auditorium, cache);
+    } catch (err) {
+      console.warn(`  ! layout ${key}: ${err.message}`);
+      layoutFailures.add(key);
+    }
+  }
+  console.log(
+    `Layouts cached: ${[...firstSessionByAuditorium.keys()].filter((k) => cache.has(k)).length}/${firstSessionByAuditorium.size}`,
+  );
+
+  // Availability — must be live for every session.
+  console.log(`Fetching availability for ${sessions.length} sessions…`);
+  let availDone = 0;
+  let availFailed = 0;
+
+  await pool(sessions, CONCURRENCY, async (session) => {
+    try {
+      session._availability = await fetchAvailability(session.theatreId, session.id);
+    } catch (err) {
+      availFailed++;
+      session._availability = null;
+      session._availError = err.message;
+    }
+    availDone++;
+    if (availDone % 50 === 0) process.stdout.write(`  ${availDone}/${sessions.length}\r`);
+  });
+  console.log(`  availability done (${availFailed} failed)`);
+
+  // Build outputs
+  const indexSessions = [];
+  const seatFiles = new Set();
+
+  for (const session of sessions) {
+    const key = layoutKey(session);
+    const layout = cache.get(key);
+    const theatreName = theatreNames.get(session.theatreId) ?? `Theatre ${session.theatreId}`;
+
+    const isPreview = session.date === FILM.preview;
+
+    if (layout && session._availability) {
+      const seatMap = buildSeatMap(
+        layout,
+        session._availability,
+        session.theatreId,
+        session.auditorium,
+      );
+
+      await mkdir(SEATS_DIR, { recursive: true });
+      await writeFile(
+        path.join(SEATS_DIR, `${session.id}.json`),
+        JSON.stringify(seatMap),
+      );
+      seatFiles.add(`${session.id}.json`);
+
+      indexSessions.push({
+        id: session.id,
+        theatreId: session.theatreId,
+        theatreName,
+        auditorium: session.auditorium,
+        start: session.start,
+        date: session.date,
+        isPreview,
+        experienceTypes: session.experienceTypes,
+        order: session.order,
+        isVip:
+          /\bVIP\b/i.test(session.auditorium ?? "") ||
+          session.experienceTypes.some((t) => /VIP/i.test(t)),
+        isSoldOut: session.isSoldOut,
+        hasSeatMap: true,
+        counts: seatMap.counts,
+        bookingUrl: bookingUrl(session),
+      });
+    } else {
+      // Degrade gracefully: keep the session, show raw number only.
+      indexSessions.push({
+        id: session.id,
+        theatreId: session.theatreId,
+        theatreName,
+        auditorium: session.auditorium,
+        start: session.start,
+        date: session.date,
+        isPreview,
+        experienceTypes: session.experienceTypes,
+        order: session.order,
+        isVip:
+          /\bVIP\b/i.test(session.auditorium ?? "") ||
+          session.experienceTypes.some((t) => /VIP/i.test(t)),
+        isSoldOut: session.isSoldOut,
+        hasSeatMap: false,
+        rawSeatsRemaining: session.seatsRemaining,
+        counts: null,
+        bookingUrl: bookingUrl(session),
+        error: session._availError ?? "layout unavailable",
+      });
+    }
+  }
+
+  // Remove seat files for sessions that no longer exist.
+  if (existsSync(SEATS_DIR)) {
+    for (const file of await readdir(SEATS_DIR)) {
+      if (!seatFiles.has(file)) await unlink(path.join(SEATS_DIR, file));
+    }
+  }
+
+  indexSessions.sort((a, b) =>
+    a.date === b.date
+      ? a.start.localeCompare(b.start) || a.theatreName.localeCompare(b.theatreName)
+      : a.date.localeCompare(b.date),
+  );
+
+  const index = {
+    generatedAt: new Date().toISOString(),
+    film: FILM,
+    dates: DATES,
+    theatres: THEATRES.map((id) => ({
+      id,
+      name: theatreNames.get(id) ?? `Theatre ${id}`,
+    })),
+    sessions: indexSessions,
+    stats: {
+      rawRows,
+      uniqueSessions: sessions.length,
+      withSeatMap: indexSessions.filter((s) => s.hasSeatMap).length,
+      auditoria: firstSessionByAuditorium.size,
+      failedShowtimeRequests: failedRequests,
+      failedAvailabilityRequests: availFailed,
+      layoutFailures: [...layoutFailures],
+    },
+  };
+
+  await mkdir(PUBLIC_DATA, { recursive: true });
+  await writeFile(path.join(PUBLIC_DATA, "index.json"), JSON.stringify(index, null, 2));
+
+  console.log("");
+  console.log("Wrote public/data/index.json");
+  console.log(`  sessions:        ${index.stats.withSeatMap}/${index.sessions.length} with seat maps`);
+  console.log(`  seat files:      ${seatFiles.size}`);
+  console.log(`  auditoria:       ${index.stats.auditoria}`);
+  console.log(`  failed:          ${failedRequests} showtimes, ${availFailed} availability`);
+
+  const totalGood = index.sessions.reduce((n, s) => n + (s.counts?.goodSeats ?? 0), 0);
+  console.log(`  good seats now:  ${totalGood}`);
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

@@ -1,0 +1,69 @@
+# Refresh seat data + send alerts every 15 minutes, Dec 15–31 2026.
+#
+# Cron cannot express a date range, so a guard step skips every run outside
+# the window. Commits only when something actually changed.
+#
+# Requires repo secret NTFY_TOPIC (ntfy.sh topic name) for alerts.
+# Alerts are best-effort: notify.mjs always exits 0 and only commits state.json
+# after ntfy confirms delivery, so a failed send retries on the next run.
+
+name: Refresh seat data
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: seat-refresh
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Check date window (Dec 15–31 2026)
+        id: window
+        run: |
+          now=$(date -u +%Y%m%d)
+          if [ "$now" -ge 20261215 ] && [ "$now" -le 20261231 ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "Inside the Dec 15-31 window."
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "Outside the Dec 15-31 window — skipping."
+          fi
+
+      - name: Fetch seat data
+        if: steps.window.outputs.run == 'true'
+        run: node scripts/fetch.mjs
+
+      # Runs even if fetching failed: notify.mjs detects stale data and
+      # resets the baseline instead of firing a phantom "seats jumped" alert.
+      - name: Send alerts
+        if: steps.window.outputs.run == 'true' && (success() || failure())
+        env:
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+        run: node scripts/notify.mjs
+
+      - name: Commit only on change
+        if: steps.window.outputs.run == 'true' && (success() || failure())
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No changes — nothing to commit."
+          else
+            git commit -m "refresh: $(date -u +'%Y-%m-%d %H:%M UTC')"
+            git push
+          fi

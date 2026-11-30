@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Doomsday Seat Finder — Toronto &amp; Vaughan</title>
+<meta name="description" content="Opening-week seat availability for Avengers: Doomsday across 13 Cineplex theatres in Toronto and Vaughan.">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<header class="top">
+  <div class="top-inner">
+    <div class="brand">
+      <h1>Doomsday Seat Finder</h1>
+      <p class="sub">Avengers: Doomsday · Toronto &amp; Vaughan · opening week</p>
+    </div>
+    <div class="stamp" id="stamp">loading…</div>
+  </div>
+
+  <nav class="datestrip" id="datestrip" aria-label="Choose a date"></nav>
+
+  <div class="controls">
+    <div class="ctrl">
+      <span class="ctrl-label">Sort</span>
+      <div class="chips" id="sortChips" role="group" aria-label="Sort results"></div>
+    </div>
+
+    <div class="ctrl">
+      <span class="ctrl-label">Hide</span>
+      <div class="chips" id="hideChips" role="group" aria-label="Hide formats"></div>
+      <button class="chip-reset" id="clearHidden" hidden>clear</button>
+    </div>
+
+    <label class="toggle">
+      <input type="checkbox" id="hideEmpty">
+      <span>Hide showings with no good seats</span>
+    </label>
+  </div>
+</header>
+
+<div class="banner" id="banner" hidden></div>
+
+<main id="main">
+  <div class="loading">Loading seat data…</div>
+</main>
+
+<section class="notify" id="notify">
+  <button class="notify-head" id="notifyToggle" type="button" aria-expanded="false" aria-controls="notifyBody">
+    <span class="notify-title">🔔 &nbsp;Notifications</span>
+    <span class="notify-state" id="notifyState">ntfy · not configured</span>
+    <span class="notify-caret" aria-hidden="true">▾</span>
+  </button>
+
+  <div class="notify-body" id="notifyBody" hidden>
+    <p class="notify-intro">
+      Alerts are pushed by the GitHub Actions job, not this page. Set it up once:
+    </p>
+
+    <ol class="steps">
+      <li>
+        Install the <strong>ntfy app</strong> (Android / iOS) or open
+        <a href="https://ntfy.sh" target="_blank" rel="noopener">ntfy.sh</a> in a browser.
+        The app gives real push notifications.
+      </li>
+      <li>
+        Choose a <strong>long random topic name</strong> and press Subscribe.
+        There is no account — <em>the topic name is the password</em>, so make it unguessable
+        (letters, digits, <code>-</code>, <code>_</code>, up to 64 chars).
+      </li>
+      <li>
+        Paste it below and send a test to confirm it reaches your device.
+      </li>
+      <li>
+        When you publish the repo, add it as a repository secret named
+        <code>NTFY_TOPIC</code> (Settings → Secrets and variables → Actions).
+      </li>
+    </ol>
+
+    <div class="notify-test">
+      <input type="password" id="topicInput" placeholder="e.g. doomsday-seats-7f3k2j9xq4"
+             autocomplete="off" spellcheck="false" aria-label="ntfy topic name">
+      <button class="btn primary" id="testBtn" type="button">Send test</button>
+    </div>
+    <p class="notify-msg" id="testMsg" role="status"></p>
+
+    <div class="settings">
+      <div class="settings-head">
+        <h3>Alert settings</h3>
+        <span class="settings-note">applies to the GitHub Actions job</span>
+      </div>
+
+      <div class="set-block">
+        <div class="set-label">
+          Theatres to poll
+          <span class="set-hint" id="theatreCount"></span>
+        </div>
+        <div class="theatre-grid" id="alertTheatres" role="group" aria-label="Theatres to alert on"></div>
+        <div class="set-quick">
+          <button type="button" class="mini" id="selAllTheatres">all 13</button>
+          <button type="button" class="mini" id="selNoneTheatres">none</button>
+          <button type="button" class="mini" id="selDefaultTheatres">default 4</button>
+        </div>
+      </div>
+
+      <div class="set-block">
+        <div class="set-label">
+          Screening types to avoid
+          <span class="set-hint">these never alert</span>
+        </div>
+        <div class="chips" id="alertFormats" role="group" aria-label="Formats to exclude from alerts"></div>
+      </div>
+
+      <div class="set-block set-inline">
+        <label class="set-label" for="alertThreshold">Alert when seats jump by</label>
+        <input type="number" id="alertThreshold" min="1" max="50" step="1" value="1">
+        <span class="set-hint">or more, in a single showing</span>
+      </div>
+
+      <div class="set-block">
+        <div class="set-label">
+          Send as urgent
+          <span class="set-hint">these break through silent / DND mode</span>
+        </div>
+        <div class="chips" id="priorityDates" role="group" aria-label="Dates to alert with urgent priority"></div>
+      </div>
+
+      <div class="set-actions">
+        <button class="btn primary" id="saveConfig" type="button">Save settings</button>
+        <span class="notify-msg" id="configMsg" role="status"></span>
+      </div>
+
+      <details class="notify-detail">
+        <summary>Current config <span class="cfg-badge" id="cfgBadge"></span></summary>
+        <textarea class="cfg-view" id="cfgView" readonly rows="9" spellcheck="false"></textarea>
+        <p class="set-hint">
+          This file is committed to the repo as
+          <code>public/data/alert-config.json</code> and read by both this page and the
+          alert job. Saving here writes it locally; paste the JSON into the repo when
+          you publish.
+        </p>
+      </details>
+    </div>
+
+    <details class="notify-detail">
+      <summary>What triggers an alert</summary>
+      <ul>
+        <li>A <strong>new showtime</strong> or a <strong>new date</strong> appears.</li>
+        <li>Good seats in one showing jump by <strong><span id="thresholdText">1</span> or more</strong> at once.</li>
+        <li>Only the theatres ticked above push alerts. The rest still appear on the site.</li>
+        <li>Screening types marked <em>avoid</em> never alert, even if seats open up.</li>
+        <li>Dates marked <em>Send as urgent</em> ring through silent mode —
+            <strong>Thu Dec 17</strong> by default. Other dates arrive normally.</li>
+        <li>Dec 17–21 only. One batched message per refresh, never one per theatre.</li>
+        <li>If a refresh fails, the next run resets its baseline instead of
+            firing a false "seats jumped" alert.</li>
+      </ul>
+    </details>
+  </div>
+</section>
+
+<footer class="foot">
+  <p>
+    <strong>Filtered rows:</strong> double-letter rows (<code>AA</code>, <code>BB</code>…) are hidden,
+    plus every wheelchair and companion seat. Yonge-Dundas AVX&nbsp;#7 has no double-letter rows,
+    so rows <code>A–G</code> are filtered there instead.
+    Filtered seats are shown dimmed so you keep your bearings — they don’t count toward “good seats”.
+  </p>
+  <p class="fine">
+    Unofficial fan project. Seat data is fetched from Cineplex’s public API and may be delayed or wrong
+    — always confirm on Cineplex before you rely on it. Not affiliated with Cineplex, Marvel or Disney.
+    This site does not sell tickets.
+  </p>
+</footer>
+
+<div class="modal" id="modal" hidden>
+  <div class="modal-backdrop" data-close></div>
+  <div class="modal-panel" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <button class="modal-x" data-close aria-label="Close">×</button>
+    <h2 id="modalTitle">Seat map</h2>
+    <p class="modal-sub" id="modalSub"></p>
+    <div class="map-legend" id="modalLegend"></div>
+    <div class="map-scroll"><div class="seatmap" id="seatmap"></div></div>
+    <div class="modal-foot">
+      <a class="btn" id="modalBook" target="_blank" rel="noopener">Book on Cineplex ↗</a>
+    </div>
+  </div>
+</div>
+
+<script src="app.js" type="module"></script>
+</body>
+</html>

@@ -1,0 +1,269 @@
+// scripts/notify.mjs — diff seat data against state.json and push ntfy alerts.
+// Zero dependencies. Requires Node 18+ (global fetch).
+//
+// Env:
+//   NTFY_TOPIC   ntfy.sh topic name (GitHub repo secret). Missing -> sends nothing.
+//
+// Non-negotiable rules (see plan §8):
+//   1. Send FIRST, commit state.json only after ntfy confirms HTTP 200.
+//      A lost alert is unrecoverable; a lost state write is not.
+//   2. One batched message per run — never one per theatre.
+//   3. Never fail the data job: always exit 0, catch everything.
+//   4. Phantom-jump guard: stale data or recovery from a stale run means
+//      baseline reset only — a count going 0 -> N after a failure is not a jump.
+//   5. Body capped well under ntfy's 4096-byte limit (over it, the message
+//      silently becomes an attachment).
+
+import { readFile, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const INDEX_PATH = path.join(ROOT, "public", "data", "index.json");
+const CONFIG_PATH = path.join(ROOT, "public", "data", "alert-config.json");
+const STATE_PATH = path.join(ROOT, "state.json");
+
+const DEFAULT_CONFIG = {
+  enabled: true,
+  theatres: [7130, 7260, 7402, 7400],
+  excludeFormats: [],
+  threshold: 1,
+  priorityDates: ["2026-12-17"],
+  dates: ["2026-12-17", "2026-12-18", "2026-12-19", "2026-12-20", "2026-12-21"],
+  siteUrl: "",
+};
+
+const STALE_AFTER_MIN = 45; // job runs every 15; 3 missed runs = stale
+const MAX_BODY = 3500;      // ntfy hard cap is 4096 bytes
+const MAX_NEW_LINES = 6;
+const MAX_JUMP_LINES = 8;
+
+const DOW = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+const log = (...a) => console.log("[notify]", ...a);
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+async function loadJson(file) {
+  try {
+    return JSON.parse(await readFile(file, "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+async function writeJson(file, obj) {
+  await writeFile(file, JSON.stringify(obj, null, 2) + "\n");
+}
+
+function fmtDay(iso) {
+  const d = new Date(`${iso}T12:00:00`);
+  return `${DOW[d.getDay()]} ${MONTHS[d.getMonth()]} ${d.getDate()}`;
+}
+
+function fmtTime(iso) {
+  const d = new Date(iso);
+  let h = d.getHours();
+  const m = String(d.getMinutes()).padStart(2, "0");
+  const ap = h >= 12 ? "PM" : "AM";
+  h = h % 12 || 12;
+  return `${h}:${m} ${ap}`;
+}
+
+function shortName(name) {
+  return String(name ?? "")
+    .replace(/^Cineplex (Odeon |VIP )?Cinemas? /i, "")
+    .replace(/^Cineplex Odeon /i, "")
+    .replace(/^Scotiabank Theatre /i, "Scotiabank ")
+    .replace(/ and VIP$/i, "")
+    .replace(/\s*\(age restricted 19\+\)$/i, "")
+    .replace(/\s*\(19\+\)$/i, "")
+    .replace(/\s+Cinemas?$/i, "")
+    .trim();
+}
+
+// Snapshot of every session in the index — the next run's comparison baseline.
+function buildBaseline(index, dataStale) {
+  const sessions = {};
+  for (const s of index.sessions ?? []) {
+    sessions[s.id] = s.counts?.goodSeats ?? null;
+  }
+  return {
+    generatedAt: index.generatedAt ?? null,
+    dataStale,
+    committedAt: new Date().toISOString(),
+    sessions,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Main — never throws, never exits non-zero.
+// ---------------------------------------------------------------------------
+
+async function main() {
+  const cfg = { ...DEFAULT_CONFIG, ...(await loadJson(CONFIG_PATH) ?? {}) };
+  const index = await loadJson(INDEX_PATH);
+
+  if (!index || !Array.isArray(index.sessions)) {
+    log("no usable index.json — nothing to do");
+    return;
+  }
+
+  const prev = await loadJson(STATE_PATH);
+  const ageMin = (Date.now() - new Date(index.generatedAt).getTime()) / 60000;
+  const dataStale = !(ageMin >= 0 && ageMin <= STALE_AFTER_MIN);
+  const baseline = buildBaseline(index, dataStale);
+
+  // --- Guard 1: first run. Establish baseline, alert nothing. ---
+  if (!prev || !prev.sessions) {
+    await writeJson(STATE_PATH, baseline);
+    log("first run — baseline written, no alerts");
+    return;
+  }
+
+  // --- Guard 2: data is stale right now. Update baseline, alert nothing. ---
+  if (dataStale) {
+    await writeJson(STATE_PATH, baseline);
+    log(`data is ${ageMin.toFixed(0)} min old — baseline updated, no alerts`);
+    return;
+  }
+
+  // --- Guard 3: recovering from a stale run. The jump from old/zero data back
+  // to live counts is a phantom — reset baseline silently. ---
+  if (prev.dataStale) {
+    await writeJson(STATE_PATH, baseline);
+    log("phantom guard: recovering from a stale run — baseline reset, no alerts");
+    return;
+  }
+
+  if (cfg.enabled === false) {
+    await writeJson(STATE_PATH, baseline);
+    log("alerts disabled in config");
+    return;
+  }
+
+  // --- Scope: only configured theatres and dates are alerting. ---
+  const wantTheatres = new Set((cfg.theatres ?? []).map(Number));
+  const wantDates = new Set(cfg.dates ?? []);
+  const avoid = (cfg.excludeFormats ?? []).map((f) => String(f).toLowerCase());
+
+  const isExcluded = (s) =>
+    (s.experienceTypes ?? []).some((t) => avoid.includes(String(t).toLowerCase()));
+
+  const scope = (index.sessions ?? []).filter(
+    (s) => wantTheatres.has(Number(s.theatreId)) && wantDates.has(s.date),
+  );
+
+  const news = [];
+  const jumps = [];
+  const prevSessions = prev.sessions ?? {};
+
+  for (const s of scope) {
+    if (isExcluded(s)) continue;                 // never alerts; baseline still records it
+
+    const cur = s.counts?.goodSeats ?? null;
+    const had = Object.prototype.hasOwnProperty.call(prevSessions, s.id);
+
+    if (!had) {
+      news.push(s);                              // showtime not seen in any earlier run
+      continue;
+    }
+    if (cur == null || prevSessions[s.id] == null) continue; // unknown on either side — baseline only
+
+    const delta = cur - prevSessions[s.id];
+    if (delta >= (cfg.threshold ?? 1)) {
+      jumps.push({ s, before: prevSessions[s.id], cur, delta });
+    }
+  }
+
+  // No triggers: commit the new baseline quietly.
+  if (news.length === 0 && jumps.length === 0) {
+    await writeJson(STATE_PATH, baseline);
+    log("no triggers");
+    return;
+  }
+
+  // --- Build ONE batched message. ---
+  const prioDates = new Set(cfg.priorityDates ?? []);
+  const lines = [];
+  let urgent = false;
+
+  for (const s of news.slice(0, MAX_NEW_LINES)) {
+    if (prioDates.has(s.date)) urgent = true;
+    lines.push(
+      `NEW · ${fmtDay(s.date)} · ${shortName(s.theatreName)} · ${fmtTime(s.start)} · ${s.auditorium}`,
+    );
+  }
+  if (news.length > MAX_NEW_LINES) {
+    lines.push(`…and ${news.length - MAX_NEW_LINES} more new showtimes`);
+  }
+
+  for (const j of jumps.slice(0, MAX_JUMP_LINES)) {
+    if (prioDates.has(j.s.date)) urgent = true;
+    lines.push(
+      `+${j.delta} seats · ${fmtDay(j.s.date)} · ${shortName(j.s.theatreName)} · ` +
+      `${fmtTime(j.s.start)} · ${j.s.auditorium} (${j.before} → ${j.cur})`,
+    );
+  }
+  if (jumps.length > MAX_JUMP_LINES) {
+    lines.push(`…and ${jumps.length - MAX_JUMP_LINES} more jumps`);
+  }
+
+  const count = news.length + jumps.length;
+  let body =
+    `Doomsday: ${count} seat change${count === 1 ? "" : "s"}\n\n${lines.join("\n")}`;
+
+  if (Buffer.byteLength(body, "utf8") > MAX_BODY) {
+    body = body.slice(0, MAX_BODY - 60) + "\n…(truncated — see the site for the rest)";
+  }
+
+  // --- Delivery. Send first; commit state only on confirmed success. ---
+  const topic = process.env.NTFY_TOPIC?.trim();
+  if (!topic || !/^[A-Za-z0-9_-]{1,64}$/.test(topic)) {
+    log("NTFY_TOPIC missing or invalid — alerts pending, state NOT committed");
+    return;
+  }
+
+  const total = news.length + jumps.length;
+  const single = total === 1 ? (news[0] ?? jumps[0].s) : null;
+  const actionUrl = single?.bookingUrl || cfg.siteUrl || "";
+
+  const headers = {
+    // HTTP header values must be Latin-1 — no em dashes or other Unicode.
+    Title: urgent ? "URGENT: Doomsday seats" : "Doomsday seats",
+    Priority: urgent ? "urgent" : "high",
+    Tags: urgent ? "rotating_light" : "tada",
+  };
+  if (actionUrl) headers.Actions = `view, Book now, ${actionUrl}`;
+
+  try {
+    const res = await fetch(`https://ntfy.sh/${encodeURIComponent(topic)}`, {
+      method: "POST",
+      headers,
+      body,
+    });
+
+    if (!res.ok) {
+      const text = await res.text().catch(() => "");
+      log(`ntfy ${res.status} — state NOT committed, will retry next run: ${text.slice(0, 200)}`);
+      return;
+    }
+
+    const ack = await res.json().catch(() => ({}));
+    await writeJson(STATE_PATH, baseline);
+    log(
+      `sent ${count} trigger(s) as ${headers.Priority} (id ${ack.id ?? "?"}) — state committed`,
+    );
+  } catch (err) {
+    log(`ntfy failed (${err?.message ?? err}) — state NOT committed, will retry next run`);
+  }
+}
+
+// Always exit 0: alerts must never fail the data job.
+main()
+  .catch((err) => log("unexpected error (swallowed):", err?.stack ?? err))
+  .finally(() => process.exit(0));
