@@ -1,7 +1,12 @@
-# Refresh seat data + send alerts every 15 minutes, Nov 30 – Dec 31 2026.
+# Refresh seat data + send alerts + redeploy every 15 minutes, Nov 30 – Dec 31 2026.
 #
 # Cron cannot express a date range, so a guard step skips every run outside
 # the window. Commits only when something actually changed.
+#
+# The deploy job lives INSIDE this workflow on purpose: pushes made with the
+# workflow's own GITHUB_TOKEN do NOT trigger other workflows (GitHub's
+# recursion guard), so the push-triggered deploy.yml would never fire after a
+# data commit. This job redeploys directly instead.
 #
 # Requires repo secret NTFY_TOPIC (ntfy.sh topic name) for alerts.
 # Alerts are best-effort: notify.mjs always exits 0 and only commits state.json
@@ -24,6 +29,8 @@ concurrency:
 jobs:
   refresh:
     runs-on: ubuntu-latest
+    outputs:
+      in-window: ${{ steps.window.outputs.run }}
     steps:
       - uses: actions/checkout@v4
 
@@ -67,3 +74,31 @@ jobs:
             git commit -m "refresh: $(date -u +'%Y-%m-%d %H:%M UTC')"
             git push
           fi
+
+  # Redeploy the site with the data this run just fetched. `ref: main` so the
+  # checkout picks up the bot's push from the job above, not the SHA that
+  # triggered this run.
+  deploy:
+    needs: refresh
+    if: needs.refresh.outputs.in-window == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: public
+
+      - id: deployment
+        uses: actions/deploy-pages@v4
