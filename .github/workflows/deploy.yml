@@ -1,9 +1,11 @@
 # Deploy the static site to GitHub Pages.
 #
 # One-time setup after creating the repo:
-#   Settings → Pages → Source: "GitHub Actions"
+#   Settings -> Pages -> Source: "GitHub Actions"
 #
-# Runs on every push to main (including the refresh job's data commits).
+# Runs on every human push to main. (Data commits made by the refresh workflow
+# carry the bot's GITHUB_TOKEN, which GitHub deliberately prevents from
+# triggering other workflows, so that workflow deploys Pages itself.)
 
 name: Deploy to Pages
 
@@ -26,7 +28,7 @@ jobs:
     runs-on: ubuntu-latest
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      url: ${{ steps.deployment_retry.outputs.page_url || steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
 
@@ -36,5 +38,21 @@ jobs:
         with:
           path: public
 
+      # GitHub occasionally serves "Found 0 artifact(s)" for a few seconds
+      # after the upload finishes — a known metadata-propagation race that
+      # fails the deploy even though the artifact exists. Retry once.
       - id: deployment
         uses: actions/deploy-pages@v4
+        continue-on-error: true
+
+      - name: Wait for artifact metadata
+        if: steps.deployment.outcome == 'failure'
+        run: sleep 25
+
+      - id: deployment_retry
+        if: steps.deployment.outcome == 'failure'
+        uses: actions/deploy-pages@v4
+
+      - name: Fail if both deploys failed
+        if: steps.deployment.outcome == 'failure' && steps.deployment_retry.outcome == 'failure'
+        run: exit 1
