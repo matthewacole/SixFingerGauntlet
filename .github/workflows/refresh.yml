@@ -14,10 +14,19 @@
 # "with the exception of workflow_dispatch and repository_dispatch"), so this
 # needs no personal access token.
 #
-# The `schedule` trigger is kept ONLY as a recovery net (twice an hour, at
-# minute 17 and 47 to dodge the top-of-hour crush) in case the chain breaks.
-# The chain job checks for an already-queued run before dispatching, so the
-# recovery runs never start a second chain.
+# ---------------------------------------------------------------------------
+# WHY THE RECOVERY CRON CANNOT DUPLICATE THE CHAIN
+# ---------------------------------------------------------------------------
+# A recovery run must never start a second chain, or two chains would both
+# keep dispatching and the queue would grow forever. Every scheduled run
+# therefore starts with a freshness check: if index.json was generated in the
+# last 20 minutes, a chained run is clearly alive, so the recovery run exits
+# without refreshing and without chaining. Only when the data really has gone
+# stale does the recovery run take over and restart the chain.
+#
+# The `chain` job always dispatches (no "is something queued?" check): a
+# recovery run that finds itself behind a sleeping chain job is a no-op, and
+# a real chain hop must never be skipped just because a no-op was queued.
 #
 # Pushes made with GITHUB_TOKEN never trigger other workflows, which is why
 # the Pages deploy lives inside this workflow rather than relying on deploy.yml.
@@ -31,7 +40,7 @@ name: Refresh seat data
 on:
   schedule:
     # Recovery net only — the real cadence is the self-chain below.
-    - cron: "17,47 * * * *"
+    - cron: "17 * * * *"
   workflow_dispatch:
 
 permissions:
@@ -54,8 +63,29 @@ jobs:
         with:
           node-version: 22
 
+      # Scheduled runs only: a no-op when the chain is healthy, so the hourly
+      # recovery cron can never multiply the chain.
+      - name: Recovery health check
+        id: health
+        if: github.event_name == 'schedule'
+        run: |
+          age=$(node -e '
+            const fs = require("fs");
+            const j = JSON.parse(fs.readFileSync("public/data/index.json", "utf8"));
+            console.log(Math.round((Date.now() - Date.parse(j.generatedAt)) / 1000));
+          ')
+          echo "Data is ${age}s old."
+          if [ "$age" -lt 1200 ]; then
+            echo "healthy=true" >> "$GITHUB_OUTPUT"
+            echo "Chain is alive — recovery run exiting without doing anything."
+          else
+            echo "healthy=false" >> "$GITHUB_OUTPUT"
+            echo "Data is stale — recovery run will restart the chain."
+          fi
+
       - name: Check date window (Nov 30 – Dec 31 2026)
         id: window
+        if: github.event_name != 'schedule' || steps.health.outputs.healthy != 'true'
         run: |
           now=$(date -u +%Y%m%d)
           if [ "$now" -ge 20261130 ] && [ "$now" -le 20261231 ]; then
@@ -121,8 +151,8 @@ jobs:
 
   # The heartbeat: wait ~13 minutes, then start the next run. Runs even when an
   # earlier job failed (if: always()) so a bad fetch or deploy can never break
-  # the chain. Skips if another run is already queued — that's how the hourly
-  # recovery cron coexist with the chain without doubling it.
+  # the chain. Skipped when a recovery run decided it had nothing to do, which
+  # is what keeps exactly one chain alive.
   chain:
     needs: [refresh, deploy]
     if: always() && needs.refresh.outputs.in-window == 'true'
@@ -134,15 +164,4 @@ jobs:
       - name: Dispatch next run
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          busy=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow refresh.yml \
-                   --json status,databaseId \
-                   --jq '[.[] | select((.status=="queued" or .status=="in_progress") and (.databaseId != '"$GITHUB_RUN_ID"'))] | length')
-
-          if [ "$busy" -gt 0 ]; then
-            echo "Another run is already queued or in progress — not chaining."
-            exit 0
-          fi
-
-          gh workflow run refresh.yml --repo "$GITHUB_REPOSITORY"
-          echo "Chained the next run."
+        run: gh workflow run refresh.yml --repo "$GITHUB_REPOSITORY"
