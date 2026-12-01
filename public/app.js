@@ -821,8 +821,11 @@ function renderSeatMap(map) {
       );
     }
 
+    const groupNote =
+      row.group === "dboxSeats" ? " (D-BOX)" : row.group === "balconySeats" ? " (Balcony)" : "";
     out.push(
-      `<div class="srow"><span class="rlabel">${esc(String(row.label))}</span>${cells.join("")}</div>`,
+      `<div class="srow"><span class="rlabel" title="Row ${esc(String(row.label))}${groupNote}">` +
+        `${esc(String(row.label))}</span>${cells.join("")}</div>`,
     );
   }
 
@@ -1438,6 +1441,8 @@ const LEDGER_MAX_ROWS = 250;
 const ledger = {
   entries: [],
   filter: "open",
+  day: "all",
+  format: "all",
   meta: new Map(),
 };
 
@@ -1477,7 +1482,49 @@ async function initLedger() {
     ledger.entries = [];
   }
 
+  buildLedgerFilters();
   renderLedger();
+}
+
+// Day and screening-type chips, derived from the sessions the entries point at.
+// A day with nothing open still keeps its chip (stable UI, honest empty state).
+function buildLedgerFilters() {
+  const seen = new Map();
+  for (const e of ledger.entries) {
+    const s = ledger.meta.get(e.sessionId);
+    if (s) seen.set(e.sessionId, s);
+  }
+
+  const days = [...new Set([...seen.values()].map((s) => s.date).filter(Boolean))].sort();
+  // Offer every experience type that occurs, not just each showing's primary one:
+  // an "UltraAVX + 3D" screening is a real 3D screening and belongs under 3D.
+  const formats = [...new Set(
+    [...seen.values()].flatMap((s) => s.experienceTypes ?? []).filter(Boolean),
+  )].sort((a, b) => {
+    const ia = FORMAT_ORDER.indexOf(a);
+    const ib = FORMAT_ORDER.indexOf(b);
+    return (ia === -1 ? 999 : ia) - (ib === -1 ? 999 : ib) || a.localeCompare(b);
+  });
+
+  buildChips(
+    $("#ledgerDay"),
+    [{ id: "all", label: "All days" }, ...days.map((d) => ({ id: d, label: dateShort(d) }))],
+    () => ledger.day,
+    (id) => {
+      ledger.day = id;
+      renderLedger();
+    },
+  );
+
+  buildChips(
+    $("#ledgerType"),
+    [{ id: "all", label: "All types" }, ...formats.map((f) => ({ id: f, label: f }))],
+    () => ledger.format,
+    (id) => {
+      ledger.format = id;
+      renderLedger();
+    },
+  );
 }
 
 function renderLedger() {
@@ -1499,26 +1546,47 @@ function renderLedger() {
   if (ledger.filter === "open") rows = rows.filter((e) => e.c == null);
   else if (ledger.filter === "claimed") rows = rows.filter((e) => e.c != null);
 
+  if (ledger.day !== "all") {
+    rows = rows.filter((e) => ledger.meta.get(e.sessionId)?.date === ledger.day);
+  }
+  if (ledger.format !== "all") {
+    rows = rows.filter((e) => {
+      const s = ledger.meta.get(e.sessionId);
+      return s ? (s.experienceTypes ?? []).includes(ledger.format) : false;
+    });
+  }
+
   // Newest activity first: a claim is news too, so judge by the later stamp.
   rows = [...rows].sort((a, b) => (b.c ?? b.t) - (a.c ?? a.t));
 
   if (rows.length === 0) {
+    const what =
+      ledger.filter === "open" ? "still-available" : ledger.filter === "claimed" ? "claimed" : "";
+    const bits = [
+      what,
+      ledger.format === "all" ? "" : ledger.format,
+      ledger.day === "all" ? "" : dateShort(ledger.day),
+    ].filter(Boolean);
+
     list.innerHTML = `<div class="ledger-empty">${esc(
-      ledger.filter === "open"
-        ? ledger.entries.length
-          ? "Nothing newly available right now — try Claimed or All for the history."
-          : "No seats have appeared yet. The baseline is captured and watching."
-        : ledger.filter === "claimed"
-          ? "No claimed seats yet — nothing that appeared has been taken."
-          : "The ledger is empty so far.",
+      ledger.entries.length === 0
+        ? "No seats have appeared yet. The baseline is captured and watching."
+        : bits.length
+          ? `No ${bits.join(" ")} seats — try another day, type, or view.`
+          : "Nothing here yet.",
     )}</div>`;
     note.textContent = "";
     return;
   }
 
   const shown = rows.slice(0, LEDGER_MAX_ROWS);
-  note.textContent =
-    rows.length > shown.length ? `showing the newest ${shown.length} of ${rows.length}` : "";
+
+  const noteBits = [];
+  if (ledger.day !== "all" || ledger.format !== "all") {
+    noteBits.push(`${rows.length} of ${ledger.entries.length}`);
+  }
+  if (rows.length > shown.length) noteBits.push(`showing the newest ${shown.length}`);
+  note.textContent = noteBits.join(" · ");
 
   list.innerHTML = shown.map(ledgerRowHtml).join("");
 
@@ -1533,16 +1601,28 @@ function ledgerRowHtml(e) {
     ? `${dateShort(s.date)} · ${fmtTime(s.start)} · ${shortName(s.theatreName)}`
     : `showing ${e.sessionId} (no longer listed)`;
 
+  const fmt =
+    ledger.format !== "all" && (s?.experienceTypes ?? []).includes(ledger.format)
+      ? ledger.format
+      : s
+        ? primaryFormat(s)
+        : "";
+  const fmtBadge =
+    fmt && fmt !== "zzz"
+      ? `<span class="ev-fmt" title="${esc((s.experienceTypes ?? []).join(", "))}">${esc(fmt)}</span>`
+      : `<span class="ev-fmt empty" aria-hidden="true"></span>`;
+
   const status =
     e.c == null
       ? `<span class="ev-status open">available ${durationText(Date.now() - e.t)}</span>`
-      : `<span class="ev-status taken">claimed ${fmtClock(e.c)} · held ${durationText(e.c - e.t)}</span>`;
+      : `<span class="ev-status taken">claimed ${fmtDayTime(e.c)} · held ${durationText(e.c - e.t)}</span>`;
 
   return (
     `<button type="button" class="ev-row" data-jump="${esc(e.sessionId)}">` +
     `<span class="ev-seat">${esc(e.label)}</span>` +
+    fmtBadge +
     `<span class="ev-where">${esc(where)}</span>` +
-    `<span class="ev-when">appeared ${fmtClock(e.t)}</span>` +
+    `<span class="ev-when">appeared ${fmtDayTime(e.t)}</span>` +
     status +
     `</button>`
   );
@@ -1580,6 +1660,14 @@ function durationText(ms) {
 
 function fmtClock(ms) {
   return fmtTime(new Date(ms).toISOString());
+}
+
+// Ledger stamps span days (and the backfill reaches back to Nov 30), so the
+// day belongs next to the time: "Mon Dec 1, 2:11 PM".
+function fmtDayTime(ms) {
+  const d = new Date(ms);
+  const month = d.toLocaleDateString("en-CA", { month: "short" });
+  return `${DOW[d.getDay()]} ${month} ${d.getDate()}, ${fmtClock(ms)}`;
 }
 
 // ---------------------------------------------------------------------------

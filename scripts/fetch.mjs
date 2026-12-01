@@ -326,10 +326,26 @@ function buildSeatMap(layout, availability, theatreId, auditorium) {
   // "Good seats" = open AND not filtered.
   const goodSeats = counts.open - counts.openFiltered;
 
+  // Some auditoria (e.g. Empress Walk Aud #4) list D-BOX or balcony seats as
+  // separate rows that reuse a standard row's label. They are distinct
+  // physical rows, so keep both: the old `rows.find(label)` silently dropped
+  // one group's seats from the map while the counts above still included
+  // them — phantom "good seats" that could never be seen, tracked or alerted.
+  // Within a repeated label, order by physical depth so D-BOX rows sit where
+  // the theatre says they do.
+  const ordered = [];
+  for (const label of order) {
+    ordered.push(
+      ...rows
+        .filter((r) => r.label === label)
+        .sort((a, b) => (a.physicalNumber ?? 0) - (b.physicalNumber ?? 0)),
+    );
+  }
+
   return {
     theatreId,
     auditorium,
-    rows: order.map((label) => rows.find((r) => r.label === label)).filter(Boolean),
+    rows: ordered,
     counts: { ...counts, goodSeats },
     legend: layout?.seatLegendTypes ?? ["Standard", "Companion", "Wheelchair"],
     totalRows: layout?.totalRows ?? rows.length,
@@ -721,7 +737,11 @@ async function recordLedger(goodBySession, indexSessions, nowIso) {
   let seatState = null;
   try {
     const parsed = JSON.parse(await readFile(SEATSTATE_FILE, "utf8"));
-    if (parsed && parsed.v === 1 && parsed.sessions && typeof parsed.sessions === "object") {
+    // v2: duplicate-label rows (D-BOX/balcony sharing a standard label) are now
+    // rendered and tracked. A v1 file cannot be trusted as a diff baseline —
+    // the newly visible seats were never in it — so reject it and take one
+    // silent baseline instead of firing a burst of fake "appeared" events.
+    if (parsed && parsed.v === 2 && parsed.sessions && typeof parsed.sessions === "object") {
       seatState = parsed;
     }
   } catch {
@@ -813,7 +833,7 @@ async function recordLedger(goodBySession, indexSessions, nowIso) {
     nextSessions[sid] = [...nowSet];
   }
 
-  const stateOut = JSON.stringify({ v: 1, at: nowIso, sessions: nextSessions });
+  const stateOut = JSON.stringify({ v: 2, at: nowIso, sessions: nextSessions });
   const eventsOut = JSON.stringify({ v: 1, at: nowIso, events });
 
   await mkdir(PUBLIC_DATA, { recursive: true });

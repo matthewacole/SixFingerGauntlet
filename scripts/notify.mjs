@@ -260,6 +260,10 @@ async function main() {
     return;
   }
 
+  // Log the exact text being pushed. ntfy's cache deletes messages after 12
+  // hours, so the run log is the only lasting record of what was actually sent.
+  log(`sending (priority ${priority}, ${Buffer.byteLength(body, "utf8")} bytes):\n${body}`);
+
   // --- Delivery. Send first; commit state only on confirmed success. ---
   const topic = process.env.NTFY_TOPIC?.trim();
   if (!topic || !/^[A-Za-z0-9_-]{1,64}$/.test(topic)) {

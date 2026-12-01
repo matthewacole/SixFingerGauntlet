@@ -201,7 +201,7 @@ for (const sha of commits.slice(1)) {
 // --- Write full regenerations. ---
 const sorted = new Map([...sessions.entries()].sort(([a], [b]) => a.localeCompare(b)));
 const seatstate = JSON.stringify({
-  v: 1,
+  v: 2,
   at: lastIndex.generatedAt,
   sessions: Object.fromEntries(sorted),
 });
