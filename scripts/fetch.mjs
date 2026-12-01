@@ -754,9 +754,11 @@ async function recordLedger(goodBySession, indexSessions, nowIso) {
   for (const [sid, seats] of prevSessions) {
     if (live.has(sid)) continue;
     for (const seatId of seats) {
-      const e = openByKey.get(`${sid}:${seatId}`);
+      const key = `${sid}:${seatId}`;
+      const e = openByKey.get(key);
       if (e) {
         e[4] = nowMs;
+        openByKey.delete(key);
         claimed++;
       }
     }
@@ -798,9 +800,11 @@ async function recordLedger(goodBySession, indexSessions, nowIso) {
     if (!suspicious) {
       for (const id of prev) {
         if (nowSet.has(id)) continue;
-        const e = openByKey.get(`${sid}:${id}`);
+        const key = `${sid}:${id}`;
+        const e = openByKey.get(key);
         if (e) {
           e[4] = nowMs;
+          openByKey.delete(key);
           claimed++;
         }
       }
