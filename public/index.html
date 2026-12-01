@@ -78,8 +78,35 @@
     <div class="chart-legend" id="chartLegend"></div>
 
     <p class="chart-note">
-      One point per 15-minute refresh. ▲ seats opened up · ▼ seats were taken.
+      One point per refresh — about every 5 minutes by day, 15 overnight. ▲ seats opened up · ▼ seats were taken.
       Hover the chart for exact values. In <strong>Showings</strong>, star a seat row to track it here.
+    </p>
+  </div>
+</section>
+
+<section class="ledger" id="ledger" hidden>
+  <button class="ledger-head" id="ledgerToggle" type="button" aria-expanded="false" aria-controls="ledgerBody">
+    <span class="ledger-title">🔔 &nbsp;Newly available</span>
+    <span class="ledger-badge" id="ledgerBadge" hidden>0</span>
+    <span class="ledger-state" id="ledgerState">loading…</span>
+    <span class="ledger-caret" aria-hidden="true">▾</span>
+  </button>
+
+  <div class="ledger-body" id="ledgerBody" hidden>
+    <div class="ledger-bar">
+      <div class="ctrl">
+        <span class="ctrl-label">Show</span>
+        <div class="chips" id="ledgerFilter" role="group" aria-label="Filter seat events"></div>
+      </div>
+      <span class="ledger-note" id="ledgerNote"></span>
+    </div>
+
+    <div class="ledger-list" id="ledgerList"></div>
+
+    <p class="chart-note">
+      Every seat here was available but empty at one refresh and gone at a later one — a real
+      ticket, or a seat released and re-held. Detection is one refresh apart, so a seat that
+      appeared and sold between two polls is invisible. Click a row to jump to that showing.
     </p>
   </div>
 </section>

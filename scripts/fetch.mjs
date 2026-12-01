@@ -5,6 +5,8 @@
 //   public/data/index.json          session index (no seat maps)
 //   public/data/seats/{id}.json     seat map per session (lazy-loaded by the UI)
 //   public/data/history.json        good-seat time series (sparse deltas)
+//   public/data/seatstate.json      good-available seat ids per session (ledger baseline)
+//   public/data/events.json         seat ledger: when a good seat appeared / was taken
 //
 // Cache:
 //   cache/layouts/{theatreId}__{auditorium}.json   seat-layout, byte-identical per auditorium
@@ -18,10 +20,12 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const PUBLIC_DATA = path.join(ROOT, "public", "data");
 const SEATS_DIR = path.join(PUBLIC_DATA, "seats");
 const HISTORY_FILE = path.join(PUBLIC_DATA, "history.json");
+const SEATSTATE_FILE = path.join(PUBLIC_DATA, "seatstate.json");
+const EVENTS_FILE = path.join(PUBLIC_DATA, "events.json");
 const LAYOUT_CACHE = path.join(ROOT, "cache", "layouts");
 
-// Safety cap only — 30,000 samples is ~10 months at a 15-minute cadence.
-// At the real cadence the opening-week window produces ~3,000.
+// Safety cap only — 30,000 samples is ~5 months at a 5-minute daytime cadence
+// with 15-minute nights. The opening-week window produces well under 10,000.
 const HISTORY_MAX_SAMPLES = 30000;
 
 // ---------------------------------------------------------------------------
@@ -445,6 +449,7 @@ async function main() {
   // Build outputs
   const indexSessions = [];
   const seatFiles = new Set();
+  const goodSeatsBySession = new Map();
 
   for (const session of sessions) {
     const key = layoutKey(session);
@@ -467,6 +472,15 @@ async function main() {
         JSON.stringify(seatMap),
       );
       seatFiles.add(`${session.id}.json`);
+
+      // Good = available AND not filtered. The ledger diffs these per session.
+      const good = [];
+      for (const row of seatMap.rows) {
+        for (const seat of row.seats) {
+          if (seat.status === "Available" && !seat.filtered) good.push([seat.id, seat.label]);
+        }
+      }
+      goodSeatsBySession.set(String(session.id), good);
 
       indexSessions.push({
         id: session.id,
@@ -555,6 +569,14 @@ async function main() {
     console.warn(`[history] skipped: ${err.message}`);
   }
 
+  // The seat ledger is best-effort too.
+  let ledgerStats = null;
+  try {
+    ledgerStats = await recordLedger(goodSeatsBySession, index.sessions, index.generatedAt);
+  } catch (err) {
+    console.warn(`[ledger] skipped: ${err.message}`);
+  }
+
   console.log("");
   console.log("Wrote public/data/index.json");
   console.log(`  sessions:        ${index.stats.withSeatMap}/${index.sessions.length} with seat maps`);
@@ -569,6 +591,15 @@ async function main() {
     console.log(
       `  history:         ${historyStats.samples} samples · ${historyStats.changed} changed · ` +
         `${historyStats.bytes} bytes`,
+    );
+  }
+
+  if (ledgerStats) {
+    console.log(
+      ledgerStats.baseline
+        ? `  ledger:          baseline captured · ${ledgerStats.open} seats on watch`
+        : `  ledger:          ${ledgerStats.appeared} appeared · ${ledgerStats.claimed} claimed · ` +
+            `${ledgerStats.open} open · ${ledgerStats.bytes} bytes`,
     );
   }
 }
@@ -658,6 +689,139 @@ async function recordHistory(sessions, nowIso) {
     samples: hist.samples.length,
     changed,
     bytes: serialized.length,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Ledger: which GOOD seats appeared, and when they were taken.
+//
+// seatstate.json is the previous run's set of good-available seat ids per
+// session. Diffing it against this run's seat maps gives two events:
+//
+//   appeared : a good seat is available now but was not last run
+//   claimed  : a seat that appeared while we were watching is gone now
+//
+// Events are append-only until Dec 31 (the whole run), stored compactly as
+// [seatId, label, sessionId, appearedMs, claimedMs|null] — an object form
+// would triple the file size for no benefit.
+//
+// Baseline seats (available before monitoring began) never generate events;
+// they are not "newly available". Sessions without a seat map this run are
+// carried forward untouched, so a Cineplex hiccup cannot claim 200 tickets.
+// ---------------------------------------------------------------------------
+
+// A session going from a healthy stock to zero in one poll is almost always
+// an API glitch, not a sell-out. Below this many seats a full wipe is plausible.
+const LEDGER_WIPE_GUARD = 25;
+
+async function recordLedger(goodBySession, indexSessions, nowIso) {
+  const nowMs = Date.parse(nowIso);
+  const live = new Set(indexSessions.map((s) => String(s.id)));
+
+  let seatState = null;
+  try {
+    const parsed = JSON.parse(await readFile(SEATSTATE_FILE, "utf8"));
+    if (parsed && parsed.v === 1 && parsed.sessions && typeof parsed.sessions === "object") {
+      seatState = parsed;
+    }
+  } catch {
+    // Missing or corrupt — this run becomes the baseline.
+  }
+
+  let tape = null;
+  try {
+    const parsed = JSON.parse(await readFile(EVENTS_FILE, "utf8"));
+    if (parsed && parsed.v === 1 && Array.isArray(parsed.events)) tape = parsed;
+  } catch {
+    // Missing file — start an empty ledger.
+  }
+
+  const baseline = !seatState;
+  const prevSessions = new Map(Object.entries(seatState?.sessions ?? {}));
+  const events = tape?.events ?? [];
+
+  // Index of currently-open entries, so a claim can close the right one.
+  const openByKey = new Map();
+  for (const e of events) {
+    if (e[4] == null) openByKey.set(`${e[2]}:${e[0]}`, e);
+  }
+
+  let appeared = 0;
+  let claimed = 0;
+  const nextSessions = {};
+
+  // Showings that no longer exist: close anything still open on them.
+  for (const [sid, seats] of prevSessions) {
+    if (live.has(sid)) continue;
+    for (const seatId of seats) {
+      const e = openByKey.get(`${sid}:${seatId}`);
+      if (e) {
+        e[4] = nowMs;
+        claimed++;
+      }
+    }
+  }
+
+  for (const sid of live) {
+    const good = goodBySession.get(sid);
+
+    if (!good) {
+      // No seat map this run — carry the previous set forward untouched.
+      if (prevSessions.has(sid)) nextSessions[sid] = prevSessions.get(sid);
+      continue;
+    }
+
+    const prev = prevSessions.get(sid);
+    if (baseline || !prev) {
+      // First sighting of this session is the baseline, not news.
+      nextSessions[sid] = good.map(([id]) => id);
+      continue;
+    }
+
+    const prevSet = new Set(prev);
+    const nowSet = new Set();
+
+    for (const [id, label] of good) {
+      nowSet.add(id);
+      if (prevSet.has(id)) continue;
+
+      const key = `${sid}:${id}`;
+      if (openByKey.has(key)) continue; // already on the watch list
+      const e = [id, label, Number(sid), nowMs, null];
+      events.push(e);
+      openByKey.set(key, e);
+      appeared++;
+    }
+
+    const suspicious = prevSet.size >= LEDGER_WIPE_GUARD && nowSet.size === 0;
+
+    if (!suspicious) {
+      for (const id of prev) {
+        if (nowSet.has(id)) continue;
+        const e = openByKey.get(`${sid}:${id}`);
+        if (e) {
+          e[4] = nowMs;
+          claimed++;
+        }
+      }
+    }
+
+    nextSessions[sid] = [...nowSet];
+  }
+
+  const stateOut = JSON.stringify({ v: 1, at: nowIso, sessions: nextSessions });
+  const eventsOut = JSON.stringify({ v: 1, at: nowIso, events });
+
+  await mkdir(PUBLIC_DATA, { recursive: true });
+  await writeFile(SEATSTATE_FILE, stateOut);
+  await writeFile(EVENTS_FILE, eventsOut);
+
+  return {
+    baseline,
+    appeared,
+    claimed,
+    open: events.reduce((n, e) => n + (e[4] == null ? 1 : 0), 0),
+    bytes: eventsOut.length,
   };
 }
 

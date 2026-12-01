@@ -1,18 +1,25 @@
-# Refresh seat data + send alerts + redeploy every ~15 minutes, Nov 30 – Dec 31 2026.
+# Refresh seat data + send alerts + redeploy every ~5 minutes (daytime), Nov 30 – Dec 31 2026.
 #
 # ---------------------------------------------------------------------------
 # WHY THIS IS SELF-CHAINING
 # ---------------------------------------------------------------------------
 # GitHub's `schedule` trigger is best-effort: runs are delayed under load and
 # queued runs are dropped with no retry and no notification. Measured on this
-# repo: one scheduled run in 16 hours against ~64 expected. A */15 cron cannot
-# deliver 15-minute freshness.
+# repo: one scheduled run in 16 hours against ~64 expected. A */5 cron cannot
+# deliver 5-minute freshness.
 #
-# So the cadence comes from the `chain` job at the bottom: it waits ~13 min,
-# then dispatches the next run via the API. `workflow_dispatch` is the one
-# event the workflow's own GITHUB_TOKEN is allowed to trigger (GitHub docs:
-# "with the exception of workflow_dispatch and repository_dispatch"), so this
-# needs no personal access token.
+# So the cadence comes from the `chain` job at the bottom: it sleeps, then
+# dispatches the next run via the API. `workflow_dispatch` is the one event the
+# workflow's own GITHUB_TOKEN is allowed to trigger (GitHub docs: "with the
+# exception of workflow_dispatch and repository_dispatch"), so this needs no
+# personal access token.
+#
+# The sleep is not fixed: scripts/cadence.mjs computes it from the last run's
+# health. Healthy → 180 s (~5-minute cycle). Failed requests step back to
+# 480 s (~10-minute) and then 780 s (~15-minute); three clean runs step back
+# down. 02:00–06:00 America/New_York always runs at 780 s so the night is
+# quiet. GitHub Pages' "10 builds per hour" soft limit does not apply to
+# custom Actions workflows, which is what this deploy uses.
 #
 # ---------------------------------------------------------------------------
 # WHY THE RECOVERY CRON CANNOT DUPLICATE THE CHAIN
@@ -20,9 +27,11 @@
 # A recovery run must never start a second chain, or two chains would both
 # keep dispatching and the queue would grow forever. Every scheduled run
 # therefore starts with a freshness check: if index.json was generated in the
-# last 20 minutes, a chained run is clearly alive, so the recovery run exits
+# last 25 minutes, a chained run is clearly alive, so the recovery run exits
 # without refreshing and without chaining. Only when the data really has gone
-# stale does the recovery run take over and restart the chain.
+# stale does the recovery run take over and restart the chain. (25 minutes
+# leaves headroom over the slowest legitimate cycle, the ~15-minute quiet-hour
+# hop, because a false "stale" verdict is far worse than an hour's delay.)
 #
 # The `chain` job always dispatches (no "is something queued?" check): a
 # recovery run that finds itself behind a sleeping chain job is a no-op, and
@@ -56,6 +65,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       in-window: ${{ steps.window.outputs.run }}
+      sleep: ${{ steps.cadence.outputs.sleep }}
     steps:
       - uses: actions/checkout@v4
 
@@ -75,7 +85,7 @@ jobs:
             console.log(Math.round((Date.now() - Date.parse(j.generatedAt)) / 1000));
           ')
           echo "Data is ${age}s old."
-          if [ "$age" -lt 1200 ]; then
+          if [ "$age" -lt 1500 ]; then
             echo "healthy=true" >> "$GITHUB_OUTPUT"
             echo "Chain is alive — recovery run exiting without doing anything."
           else
@@ -97,8 +107,17 @@ jobs:
           fi
 
       - name: Fetch seat data
+        id: fetch
         if: steps.window.outputs.run == 'true'
         run: node scripts/fetch.mjs
+
+      # How long the chain below sleeps: 5 / 10 / 15 minutes depending on
+      # fetch health, forced to 15 during quiet hours. Runs even when the
+      # fetch crashed so the chain can still fall back to a slow cadence.
+      - name: Plan next poll
+        id: cadence
+        if: steps.window.outputs.run == 'true' && (success() || failure())
+        run: node scripts/cadence.mjs "${{ steps.fetch.outcome }}"
 
       # Runs even if fetching failed: notify.mjs detects stale data and
       # resets the baseline instead of firing a phantom "seats jumped" alert.
@@ -149,7 +168,7 @@ jobs:
       # GitHub occasionally serves "Found 0 artifact(s)" for a few seconds
       # after the upload finishes — a known metadata-propagation race that
       # fails the deploy even though the artifact exists. Retry once rather
-      # than leaving the site stale for the next 14-minute hop.
+      # than leaving the site stale for the next hop.
       - id: deployment
         uses: actions/deploy-pages@v4
         continue-on-error: true
@@ -166,17 +185,19 @@ jobs:
         if: steps.deployment.outcome == 'failure' && steps.deployment_retry.outcome == 'failure'
         run: exit 1
 
-  # The heartbeat: wait ~13 minutes, then start the next run. Runs even when an
-  # earlier job failed (if: always()) so a bad fetch or deploy can never break
-  # the chain. Skipped when a recovery run decided it had nothing to do, which
-  # is what keeps exactly one chain alive.
+  # The heartbeat: wait for the cadence planner's sleep, then start the next
+  # run. Runs even when an earlier job failed (if: always()) so a bad fetch or
+  # deploy can never break the chain. The `|| 780` fallback covers a crashed
+  # cadence step: the chain then simply hops at the slowest, safest rate.
+  # Skipped when a recovery run decided it had nothing to do, which is what
+  # keeps exactly one chain alive.
   chain:
     needs: [refresh, deploy]
     if: always() && needs.refresh.outputs.in-window == 'true'
     runs-on: ubuntu-latest
     steps:
-      - name: Wait for the next 15-minute slot
-        run: sleep 780
+      - name: Wait for the next slot
+        run: sleep ${{ needs.refresh.outputs.sleep || 780 }}
 
       - name: Dispatch next run
         env:

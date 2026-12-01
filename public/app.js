@@ -77,6 +77,7 @@ async function boot() {
   render();
   wireNotifyPanel();
   initTracker();
+  initLedger();
   await loadAlertConfig();
 
   $("#hideEmpty").addEventListener("change", (e) => {
@@ -472,9 +473,10 @@ function renderStamp() {
     month: "short", day: "numeric", hour: "2-digit", minute: "2-digit",
   })}`;
 
-  // Warn when the snapshot is older than 45 minutes (job runs every 15).
+  // Warn when the snapshot is older than 30 minutes (runs every ~5 by day,
+  // ~15 overnight).
   const ageMin = (Date.now() - d.getTime()) / 60000;
-  if (ageMin > 45) {
+  if (ageMin > 30) {
     el.classList.add("stale");
     el.textContent = `data as of ${d.toLocaleString("en-CA", {
       month: "short", day: "numeric", hour: "2-digit", minute: "2-digit",
@@ -736,7 +738,7 @@ function rowHtml(x) {
     `${watched ? "★" : "☆"}</button>`;
 
   return `
-    <div class="row">
+    <div class="row" data-session="${esc(x.id)}">
       <div class="time">${fmtTime(x.start)}</div>
       <div class="where">
         <div class="aud">
@@ -1410,6 +1412,174 @@ function fmtTipTime(ms) {
   return new Date(ms).toLocaleString("en-CA", {
     weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit",
   });
+}
+
+// ---------------------------------------------------------------------------
+// Newly available — the seat ledger
+//
+// events.json is append-only: [seatId, label, sessionId, appearedMs,
+// claimedMs|null] for every GOOD seat that was empty-then-available while we
+// were watching. "Claimed" means the seat was gone at a later refresh —
+// normally bought, sometimes sitting in someone else's cart.
+//
+// Baseline seats (available before monitoring began) are not here: they never
+// "showed up". Seats that appear and sell between two polls cannot be seen at
+// all; that is the one blind spot of a polling design.
+// ---------------------------------------------------------------------------
+
+const LEDGER_FILTERS = [
+  { id: "open", label: "Still available" },
+  { id: "claimed", label: "Claimed" },
+  { id: "all", label: "All" },
+];
+
+const LEDGER_MAX_ROWS = 250;
+
+const ledger = {
+  entries: [],
+  filter: "open",
+  meta: new Map(),
+};
+
+async function initLedger() {
+  const toggle = $("#ledgerToggle");
+  const body = $("#ledgerBody");
+  if (!toggle || !body) return;
+
+  toggle.addEventListener("click", () => {
+    const open = body.hidden;
+    body.hidden = !open;
+    toggle.setAttribute("aria-expanded", String(open));
+    toggle.classList.toggle("open", open);
+  });
+
+  ledger.meta = new Map(state.index.sessions.map((s) => [String(s.id), s]));
+
+  buildChips($("#ledgerFilter"), LEDGER_FILTERS, () => ledger.filter, (id) => {
+    ledger.filter = id;
+    renderLedger();
+  });
+
+  $("#ledger").hidden = false;
+
+  try {
+    const res = await fetch("data/events.json", { cache: "no-store" });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const tape = await res.json();
+    ledger.entries = (tape?.events ?? []).map(([id, label, sessionId, t, c]) => ({
+      id: String(id),
+      label: String(label),
+      sessionId: String(sessionId),
+      t: Number(t),
+      c: c == null ? null : Number(c),
+    }));
+  } catch {
+    ledger.entries = [];
+  }
+
+  renderLedger();
+}
+
+function renderLedger() {
+  const list = $("#ledgerList");
+  const note = $("#ledgerNote");
+  const badge = $("#ledgerBadge");
+  const stateEl = $("#ledgerState");
+  if (!list) return;
+
+  const openCount = ledger.entries.filter((e) => e.c == null).length;
+
+  badge.hidden = openCount === 0;
+  badge.textContent = String(openCount);
+  stateEl.textContent = ledger.entries.length
+    ? `${openCount} open · ${ledger.entries.length} seen`
+    : "watching";
+
+  let rows = ledger.entries;
+  if (ledger.filter === "open") rows = rows.filter((e) => e.c == null);
+  else if (ledger.filter === "claimed") rows = rows.filter((e) => e.c != null);
+
+  // Newest activity first: a claim is news too, so judge by the later stamp.
+  rows = [...rows].sort((a, b) => (b.c ?? b.t) - (a.c ?? a.t));
+
+  if (rows.length === 0) {
+    list.innerHTML = `<div class="ledger-empty">${esc(
+      ledger.filter === "open"
+        ? ledger.entries.length
+          ? "Nothing newly available right now — try Claimed or All for the history."
+          : "No seats have appeared yet. The baseline is captured and watching."
+        : ledger.filter === "claimed"
+          ? "No claimed seats yet — nothing that appeared has been taken."
+          : "The ledger is empty so far.",
+    )}</div>`;
+    note.textContent = "";
+    return;
+  }
+
+  const shown = rows.slice(0, LEDGER_MAX_ROWS);
+  note.textContent =
+    rows.length > shown.length ? `showing the newest ${shown.length} of ${rows.length}` : "";
+
+  list.innerHTML = shown.map(ledgerRowHtml).join("");
+
+  $$("[data-jump]", list).forEach((el) =>
+    el.addEventListener("click", () => jumpToSession(el.dataset.jump)),
+  );
+}
+
+function ledgerRowHtml(e) {
+  const s = ledger.meta.get(e.sessionId);
+  const where = s
+    ? `${dateShort(s.date)} · ${fmtTime(s.start)} · ${shortName(s.theatreName)}`
+    : `showing ${e.sessionId} (no longer listed)`;
+
+  const status =
+    e.c == null
+      ? `<span class="ev-status open">available ${durationText(Date.now() - e.t)}</span>`
+      : `<span class="ev-status taken">claimed ${fmtClock(e.c)} · held ${durationText(e.c - e.t)}</span>`;
+
+  return (
+    `<button type="button" class="ev-row" data-jump="${esc(e.sessionId)}">` +
+    `<span class="ev-seat">${esc(e.label)}</span>` +
+    `<span class="ev-where">${esc(where)}</span>` +
+    `<span class="ev-when">appeared ${fmtClock(e.t)}</span>` +
+    status +
+    `</button>`
+  );
+}
+
+function jumpToSession(id) {
+  const s = ledger.meta.get(String(id));
+  if (!s) return;
+
+  if (state.date !== s.date) {
+    state.date = s.date;
+    renderDateStrip();
+    render();
+  }
+
+  const row = document.querySelector(`[data-session="${CSS.escape(String(id))}"]`);
+  if (!row) {
+    showBanner("That showing is currently hidden by your format filters.");
+    return;
+  }
+
+  row.scrollIntoView({ block: "center", behavior: "smooth" });
+  row.classList.add("flash");
+  setTimeout(() => row.classList.remove("flash"), 2200);
+}
+
+function durationText(ms) {
+  const min = Math.max(0, Math.round(ms / 60000));
+  if (min < 1) return "just now";
+  if (min < 60) return `${min} min`;
+  const h = Math.floor(min / 60);
+  const m = min % 60;
+  return m ? `${h} h ${m} min` : `${h} h`;
+}
+
+function fmtClock(ms) {
+  return fmtTime(new Date(ms).toISOString());
 }
 
 // ---------------------------------------------------------------------------

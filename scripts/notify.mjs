@@ -33,7 +33,7 @@ const DEFAULT_CONFIG = {
   siteUrl: "",
 };
 
-const STALE_AFTER_MIN = 45; // job runs every 15; 3 missed runs = stale
+const STALE_AFTER_MIN = 30; // daytime runs every ~5 min, nights every ~15: 30 = 6 or 2 missed
 const MAX_BODY = 3500;      // ntfy hard cap is 4096 bytes
 const MAX_NEW_LINES = 6;
 const MAX_JUMP_LINES = 8;
