@@ -655,7 +655,7 @@ async function recordHistory(sessions, nowIso) {
   await writeFile(HISTORY_FILE, serialized);
 
   return {
-    samples: hist.samples.length + 1,
+    samples: hist.samples.length,
     changed,
     bytes: serialized.length,
   };
