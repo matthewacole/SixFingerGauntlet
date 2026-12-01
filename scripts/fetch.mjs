@@ -789,7 +789,7 @@ async function recordLedger(goodBySession, indexSessions, nowIso) {
 
       const key = `${sid}:${id}`;
       if (openByKey.has(key)) continue; // already on the watch list
-      const e = [id, label, Number(sid), nowMs, null];
+      const e = [id, label, sid, nowMs, null];
       events.push(e);
       openByKey.set(key, e);
       appeared++;
