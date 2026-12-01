@@ -1,12 +1,26 @@
-# Refresh seat data + send alerts + redeploy every 15 minutes, Nov 30 – Dec 31 2026.
+# Refresh seat data + send alerts + redeploy every ~15 minutes, Nov 30 – Dec 31 2026.
 #
-# Cron cannot express a date range, so a guard step skips every run outside
-# the window. Commits only when something actually changed.
+# ---------------------------------------------------------------------------
+# WHY THIS IS SELF-CHAINING
+# ---------------------------------------------------------------------------
+# GitHub's `schedule` trigger is best-effort: runs are delayed under load and
+# queued runs are dropped with no retry and no notification. Measured on this
+# repo: one scheduled run in 16 hours against ~64 expected. A */15 cron cannot
+# deliver 15-minute freshness.
 #
-# The deploy job lives INSIDE this workflow on purpose: pushes made with the
-# workflow's own GITHUB_TOKEN do NOT trigger other workflows (GitHub's
-# recursion guard), so the push-triggered deploy.yml would never fire after a
-# data commit. This job redeploys directly instead.
+# So the cadence comes from the `chain` job at the bottom: it waits ~13 min,
+# then dispatches the next run via the API. `workflow_dispatch` is the one
+# event the workflow's own GITHUB_TOKEN is allowed to trigger (GitHub docs:
+# "with the exception of workflow_dispatch and repository_dispatch"), so this
+# needs no personal access token.
+#
+# The `schedule` trigger is kept ONLY as a recovery net (twice an hour, at
+# minute 17 and 47 to dodge the top-of-hour crush) in case the chain breaks.
+# The chain job checks for an already-queued run before dispatching, so the
+# recovery runs never start a second chain.
+#
+# Pushes made with GITHUB_TOKEN never trigger other workflows, which is why
+# the Pages deploy lives inside this workflow rather than relying on deploy.yml.
 #
 # Requires repo secret NTFY_TOPIC (ntfy.sh topic name) for alerts.
 # Alerts are best-effort: notify.mjs always exits 0 and only commits state.json
@@ -16,11 +30,13 @@ name: Refresh seat data
 
 on:
   schedule:
-    - cron: "*/15 * * * *"
+    # Recovery net only — the real cadence is the self-chain below.
+    - cron: "17,47 * * * *"
   workflow_dispatch:
 
 permissions:
   contents: write
+  actions: write   # required for the chain job to dispatch the next run
 
 concurrency:
   group: seat-refresh
@@ -102,3 +118,31 @@ jobs:
 
       - id: deployment
         uses: actions/deploy-pages@v4
+
+  # The heartbeat: wait ~13 minutes, then start the next run. Runs even when an
+  # earlier job failed (if: always()) so a bad fetch or deploy can never break
+  # the chain. Skips if another run is already queued — that's how the hourly
+  # recovery cron coexist with the chain without doubling it.
+  chain:
+    needs: [refresh, deploy]
+    if: always() && needs.refresh.outputs.in-window == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Wait for the next 15-minute slot
+        run: sleep 780
+
+      - name: Dispatch next run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          busy=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow refresh.yml \
+                   --json status,databaseId \
+                   --jq '[.[] | select((.status=="queued" or .status=="in_progress") and (.databaseId != '"$GITHUB_RUN_ID"'))] | length')
+
+          if [ "$busy" -gt 0 ]; then
+            echo "Another run is already queued or in progress — not chaining."
+            exit 0
+          fi
+
+          gh workflow run refresh.yml --repo "$GITHUB_REPOSITORY"
+          echo "Chained the next run."
