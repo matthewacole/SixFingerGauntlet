@@ -11,9 +11,11 @@ const state = {
   hidden: new Set(), // lowercased format names the user chose to hide
   hideEmpty: false,
   alert: null, // alert-config.json — shared with the alert job
+  watch: new Set(), // session ids starred for the fluctuation chart
 };
 
 const LS_HIDDEN = "doomsday.hiddenFormats";
+const LS_WATCH = "doomsday.watch";
 
 // Fallback if alert-config.json can't be loaded.
 const DEFAULT_ALERT = {
@@ -66,6 +68,7 @@ async function boot() {
   if (!state.index.dates.includes(state.date)) state.date = state.index.dates[0];
 
   loadHidden();
+  loadWatch();
 
   renderStamp();
   renderDateStrip();
@@ -73,6 +76,7 @@ async function boot() {
   renderHideChips();
   render();
   wireNotifyPanel();
+  initTracker();
   await loadAlertConfig();
 
   $("#hideEmpty").addEventListener("change", (e) => {
@@ -398,6 +402,44 @@ function saveHidden() {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Watch list (starred showings, shown on the fluctuation chart)
+// ---------------------------------------------------------------------------
+
+function loadWatch() {
+  try {
+    const raw = localStorage.getItem(LS_WATCH);
+    if (raw) state.watch = new Set(JSON.parse(raw).map(String));
+  } catch {
+    state.watch = new Set();
+  }
+}
+
+function saveWatch() {
+  try {
+    localStorage.setItem(LS_WATCH, JSON.stringify([...state.watch]));
+  } catch {
+    /* private mode — watch list just won't persist */
+  }
+}
+
+function toggleWatch(id) {
+  id = String(id);
+  if (state.watch.has(id)) state.watch.delete(id);
+  else state.watch.add(id);
+  saveWatch();
+
+  const on = state.watch.has(id);
+  $$("[data-watch]").forEach((b) => {
+    if (b.dataset.watch !== id) return;
+    b.classList.toggle("on", on);
+    b.setAttribute("aria-pressed", String(on));
+    b.textContent = on ? "★" : "☆";
+  });
+
+  if (tracker.view === "showings" && tracker.tape) drawChart();
+}
+
 // Every format that actually occurs in the loaded data, in display order.
 function availableFormats() {
   const seen = new Set();
@@ -645,6 +687,11 @@ function render() {
     b.addEventListener("click", () => openMap(b.dataset.map)),
   );
 
+  // Wire up watch (star) buttons.
+  $$("[data-watch]").forEach((b) =>
+    b.addEventListener("click", () => toggleWatch(b.dataset.watch)),
+  );
+
   if (anySoldOut) {
     showBanner("Every showing on this date is sold out. Try another date.");
   } else {
@@ -682,6 +729,12 @@ function rowHtml(x) {
     ? `<button class="btn" data-map="${esc(x.id)}">Seat map</button>`
     : `<button class="btn" aria-disabled="true" title="Seat map unavailable">Seat map</button>`;
 
+  const watched = state.watch.has(String(x.id));
+  const watchBtn =
+    `<button class="btn watch ${watched ? "on" : ""}" data-watch="${esc(x.id)}" ` +
+    `aria-pressed="${watched}" title="Track this showing on the chart">` +
+    `${watched ? "★" : "☆"}</button>`;
+
   return `
     <div class="row">
       <div class="time">${fmtTime(x.start)}</div>
@@ -694,7 +747,7 @@ function rowHtml(x) {
         <div class="fmt">${tags}</div>
       </div>
       ${countsHtml}
-      <div class="actions">${mapBtn}${book}</div>
+      <div class="actions">${watchBtn}${mapBtn}${book}</div>
     </div>`;
 }
 
@@ -811,6 +864,553 @@ $$("[data-close]").forEach((el) => el.addEventListener("click", closeMap));
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !$("#modal").hidden) closeMap();
 });
+
+// ---------------------------------------------------------------------------
+// Fluctuation tracker — good seats over time
+//
+// history.json is a sparse delta tape: a baseline map plus one entry per
+// refresh containing only the sessions whose count changed. Replaying it
+// forward gives the full series for any session; date and theatre lines are
+// running sums maintained during the replay.
+// ---------------------------------------------------------------------------
+
+const DATE_COLORS = ["#f5c518", "#34d399", "#60a5fa", "#f472b6", "#a78bfa"];
+
+const LINE_PALETTE = [
+  "#f5c518", "#34d399", "#60a5fa", "#f472b6", "#a78bfa",
+  "#fb923c", "#22d3ee", "#a3e635", "#f87171", "#e879f9",
+  "#38bdf8", "#facc15", "#4ade80", "#fb7185", "#c084fc",
+];
+
+const TRACKER_VIEWS = [
+  { id: "dates", label: "Dates" },
+  { id: "theatres", label: "Theatres" },
+  { id: "showings", label: "Showings" },
+];
+
+const TRACKER_RANGES = [
+  { id: "24h", label: "24 h", days: 1 },
+  { id: "3d", label: "3 days", days: 3 },
+  { id: "all", label: "All", days: null },
+];
+
+const tracker = {
+  history: null,
+  tape: null,
+  view: "dates",
+  range: "all",
+  markers: true,
+  hidden: new Set(),
+};
+
+async function initTracker() {
+  const toggle = $("#trackerToggle");
+  const body = $("#trackerBody");
+  if (!toggle || !body) return;
+
+  toggle.addEventListener("click", () => {
+    const open = body.hidden;
+    body.hidden = !open;
+    toggle.setAttribute("aria-expanded", String(open));
+    toggle.classList.toggle("open", open);
+    if (open && tracker.tape) drawChart();
+  });
+
+  $("#trackerMarkers").addEventListener("change", (e) => {
+    tracker.markers = e.target.checked;
+    drawChart();
+  });
+
+  renderTrackerChips();
+
+  try {
+    const res = await fetch("data/history.json", { cache: "no-store" });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    tracker.history = await res.json();
+  } catch {
+    tracker.history = null;
+  }
+
+  $("#tracker").hidden = false;
+
+  if (!tracker.history?.base) {
+    $("#trackerState").textContent = "collecting…";
+    $("#chartEmpty").textContent =
+      "No history yet — the first sample is written on the next refresh.";
+    $("#chartEmpty").hidden = false;
+    return;
+  }
+
+  tracker.tape = buildTape(tracker.history);
+  renderSpark();
+  updateTrackerState();
+  drawChart();
+}
+
+// Replay the delta tape into per-date and per-theatre running totals.
+function buildTape(hist) {
+  const meta = new Map();
+  for (const s of state.index.sessions) {
+    meta.set(String(s.id), { date: s.date, theatreId: String(s.theatreId) });
+  }
+
+  const cur = new Map(Object.entries(hist.base));
+  const dt = new Map();
+  const tt = new Map();
+
+  for (const [id, v] of cur) {
+    const m = meta.get(id);
+    if (!m) continue;
+    dt.set(m.date, (dt.get(m.date) ?? 0) + v);
+    tt.set(m.theatreId, (tt.get(m.theatreId) ?? 0) + v);
+  }
+
+  const t = [hist.baseAt];
+  const dates = {};
+  const theatres = {};
+
+  for (const iso of state.index.dates) dates[iso] = [dt.get(iso) ?? 0];
+  for (const th of state.index.theatres) theatres[String(th.id)] = [tt.get(String(th.id)) ?? 0];
+
+  for (const smp of hist.samples ?? []) {
+    t.push(smp.t);
+    for (const [id, v] of Object.entries(smp.d ?? {})) {
+      const old = cur.get(id) ?? 0;
+      if (old === v) continue;
+      cur.set(id, v);
+      const m = meta.get(id);
+      if (!m) continue;
+      dt.set(m.date, (dt.get(m.date) ?? 0) + (v - old));
+      tt.set(m.theatreId, (tt.get(m.theatreId) ?? 0) + (v - old));
+    }
+    for (const iso in dates) dates[iso].push(dt.get(iso) ?? 0);
+    for (const id in theatres) theatres[id].push(tt.get(id) ?? 0);
+  }
+
+  return { t, dates, theatres, meta };
+}
+
+// Individual series for a handful of watched sessions.
+function seriesForSessions(hist, ids) {
+  const want = [...ids].map(String);
+  const cur = {};
+  const out = {};
+
+  for (const id of want) {
+    cur[id] = hist.base[id] ?? 0;
+    out[id] = [cur[id]];
+  }
+
+  for (const smp of hist.samples ?? []) {
+    const d = smp.d ?? {};
+    for (const id of want) {
+      if (Object.prototype.hasOwnProperty.call(d, id)) cur[id] = d[id];
+    }
+    for (const id of want) out[id].push(cur[id]);
+  }
+
+  return out;
+}
+
+function chartSeries() {
+  const tape = tracker.tape;
+  const zeros = () => tape.t.map(() => 0);
+
+  if (tracker.view === "dates") {
+    return state.index.dates.map((iso, i) => ({
+      key: iso,
+      label: dateShort(iso),
+      color: DATE_COLORS[i % DATE_COLORS.length],
+      values: tape.dates[iso] ?? zeros(),
+    }));
+  }
+
+  if (tracker.view === "theatres") {
+    return state.index.theatres.map((th, i) => ({
+      key: String(th.id),
+      label: shortName(th.name),
+      color: LINE_PALETTE[i % LINE_PALETTE.length],
+      values: tape.theatres[th.id] ?? zeros(),
+    }));
+  }
+
+  if (state.watch.size === 0) return [];
+
+  const per = seriesForSessions(tracker.history, state.watch);
+  return [...state.watch].map((id, i) => ({
+    key: id,
+    label: sessionLabel(id),
+    color: LINE_PALETTE[i % LINE_PALETTE.length],
+    values: per[id] ?? zeros(),
+  }));
+}
+
+function drawChart() {
+  const svg = $("#chart");
+  const emptyEl = $("#chartEmpty");
+  const tip = $("#chartTip");
+  if (!svg || !tracker.tape) return;
+
+  const everything = chartSeries();
+  const shown = everything.filter((s) => !tracker.hidden.has(s.key));
+  const { start, end } = visibleRange();
+  const n = end - start;
+
+  if (everything.length === 0 || shown.length === 0 || n < 2) {
+    svg.innerHTML = "";
+    svg.removeAttribute("viewBox");
+    svg.style.display = "none";
+    tip.hidden = true;
+    emptyEl.hidden = false;
+    emptyEl.textContent =
+      everything.length === 0
+        ? "Star a showing (☆) in the list below to plot it here."
+        : shown.length === 0
+          ? "All series are hidden — click a legend entry to bring one back."
+          : "Not enough samples yet — the chart appears after the next refresh.";
+    renderLegend(everything);
+    return;
+  }
+
+  svg.style.display = "";
+  emptyEl.hidden = true;
+  tip.hidden = true;
+
+  const t = tracker.tape.t;
+  const W = 1000;
+  const H = 340;
+  const P = { l: 46, r: 16, t: 14, b: 30 };
+  const innerW = W - P.l - P.r;
+  const innerH = H - P.t - P.b;
+
+  const t0 = Date.parse(t[start]);
+  const t1 = Date.parse(t[end - 1]);
+  const span = Math.max(1, t1 - t0);
+
+  const visible = shown.map((s) => ({ ...s, values: s.values.slice(start, end) }));
+
+  let maxV = 1;
+  for (const s of visible) for (const v of s.values) if (v > maxV) maxV = v;
+  const yMax = maxV * 1.12;
+
+  const X = (ms) => P.l + ((ms - t0) / span) * innerW;
+  const Y = (v) => P.t + (1 - v / yMax) * innerH;
+
+  const parts = [];
+
+  // horizontal grid + y labels
+  for (let i = 0; i <= 4; i++) {
+    const v = (yMax / 4) * i;
+    const y = Y(v);
+    parts.push(
+      `<line class="grid" x1="${P.l}" y1="${y.toFixed(1)}" x2="${W - P.r}" y2="${y.toFixed(1)}"/>`,
+      `<text class="axis" x="${P.l - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end">${fmtNum(Math.round(v))}</text>`,
+    );
+  }
+
+  // x labels
+  for (let i = 0; i < 5; i++) {
+    const ms = t0 + (span * i) / 4;
+    const anchor = i === 0 ? "start" : i === 4 ? "end" : "middle";
+    parts.push(
+      `<text class="axis" x="${X(ms).toFixed(1)}" y="${H - 8}" text-anchor="${anchor}">${fmtAxisTime(ms, span)}</text>`,
+    );
+  }
+
+  // Lines are decimated for rendering when there are thousands of points;
+  // the hover maths still uses the full resolution.
+  const step = Math.max(1, Math.ceil(n / 900));
+  const markerPts = [];
+
+  for (const s of visible) {
+    const pts = [];
+    for (let i = 0; i < s.values.length; i += step) {
+      pts.push(`${X(Date.parse(t[start + i])).toFixed(1)},${Y(s.values[i]).toFixed(1)}`);
+    }
+    const lastIdx = s.values.length - 1;
+    if (lastIdx % step !== 0) {
+      pts.push(`${X(t1).toFixed(1)},${Y(s.values[lastIdx]).toFixed(1)}`);
+    }
+    parts.push(
+      `<polyline class="line" stroke="${s.color}" points="${pts.join(" ")}"/>`,
+    );
+
+    if (tracker.markers) {
+      // Per-series threshold so a busy date line does not swamp a quiet
+      // showing line. Accumulate drift so a slow sell-out still gets one
+      // marker rather than thirty.
+      const seriesMax = Math.max(1, ...s.values);
+      const thr = Math.max(3, seriesMax * 0.03);
+      let run = 0;
+      for (let i = 1; i < s.values.length; i++) {
+        run += s.values[i] - s.values[i - 1];
+        if (Math.abs(run) >= thr) {
+          markerPts.push({
+            x: X(Date.parse(t[start + i])),
+            y: Y(s.values[i]),
+            dir: run > 0 ? 1 : -1,
+            d: run,
+          });
+          run = 0;
+        }
+      }
+    }
+  }
+
+  // Cap markers so the chart stays readable on busy days.
+  const markers =
+    markerPts.length > 140
+      ? [...markerPts].sort((a, b) => Math.abs(b.d) - Math.abs(a.d)).slice(0, 140)
+      : markerPts;
+
+  for (const m of markers) {
+    const z = 4.5;
+    const pts =
+      m.dir > 0
+        ? `${m.x.toFixed(1)},${(m.y - z).toFixed(1)} ${(m.x - z).toFixed(1)},${(m.y + z).toFixed(1)} ${(m.x + z).toFixed(1)},${(m.y + z).toFixed(1)}`
+        : `${m.x.toFixed(1)},${(m.y + z).toFixed(1)} ${(m.x - z).toFixed(1)},${(m.y - z).toFixed(1)} ${(m.x + z).toFixed(1)},${(m.y - z).toFixed(1)}`;
+    parts.push(
+      `<polygon class="mk ${m.dir > 0 ? "up" : "down"}" points="${pts}">` +
+        `<title>${m.dir > 0 ? "+" : ""}${m.d} seats</title></polygon>`,
+    );
+  }
+
+  parts.push(
+    `<line id="cross" class="cross" x1="0" y1="${P.t}" x2="0" y2="${H - P.b}" visibility="hidden"/>`,
+    `<rect id="hoverRect" x="${P.l}" y="${P.t}" width="${innerW}" height="${innerH}" fill="transparent"/>`,
+  );
+
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  svg.innerHTML = parts.join("");
+
+  // --- hover ---
+  const rect = $("#hoverRect");
+  const cross = $("#cross");
+  const wrap = $("#chartWrap");
+
+  const hideTip = () => {
+    tip.hidden = true;
+    cross.setAttribute("visibility", "hidden");
+  };
+
+  rect.addEventListener("mouseleave", hideTip);
+  rect.addEventListener("mousemove", (ev) => {
+    const box = svg.getBoundingClientRect();
+    if (box.width === 0) return;
+    const px = ((ev.clientX - box.left) / box.width) * W;
+    if (px < P.l || px > W - P.r) {
+      hideTip();
+      return;
+    }
+
+    const ms = t0 + ((px - P.l) / innerW) * span;
+
+    // Binary search for the nearest sample.
+    let lo = start;
+    let hi = end - 1;
+    let idx = start;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (Date.parse(t[mid]) <= ms) {
+        idx = mid;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+
+    const x = X(Date.parse(t[idx]));
+    cross.setAttribute("x1", x.toFixed(1));
+    cross.setAttribute("x2", x.toFixed(1));
+    cross.setAttribute("visibility", "visible");
+
+    const rows = visible
+      .map((s) => {
+        const v = s.values[idx - start] ?? 0;
+        const prev = idx > start ? s.values[idx - start - 1] ?? v : v;
+        const d = v - prev;
+        return (
+          `<div class="tip-row"><i style="background:${s.color}"></i>` +
+          `<span class="tip-name">${esc(s.label)}</span>` +
+          `<span class="tip-val">${v}</span>` +
+          `<span class="tip-d ${d > 0 ? "up" : d < 0 ? "down" : ""}">${d ? (d > 0 ? "+" : "") + d : ""}</span></div>`
+        );
+      })
+      .join("");
+
+    tip.innerHTML =
+      `<div class="tip-time">${fmtTipTime(Date.parse(t[idx]))}</div>` +
+      `<div class="tip-list">${rows}</div>`;
+    tip.hidden = false;
+
+    const wrapBox = wrap.getBoundingClientRect();
+    let left = ev.clientX - wrapBox.left + 16;
+    if (left + 230 > wrapBox.width) left = ev.clientX - wrapBox.left - 246;
+    tip.style.left = `${Math.max(4, left)}px`;
+    tip.style.top = `${Math.max(4, ev.clientY - wrapBox.top - 12)}px`;
+  });
+
+  renderLegend(everything);
+  updateTrackerState();
+}
+
+function visibleRange() {
+  const t = tracker.tape?.t ?? [];
+  const range = TRACKER_RANGES.find((r) => r.id === tracker.range) ?? TRACKER_RANGES[2];
+  if (!range.days || t.length < 2) return { start: 0, end: t.length };
+
+  const last = Date.parse(t[t.length - 1]);
+  const cutoff = last - range.days * 86400000;
+  let start = 0;
+  while (start < t.length - 1 && Date.parse(t[start]) < cutoff) start++;
+  return { start, end: t.length };
+}
+
+function renderTrackerChips() {
+  buildChips($("#trackerView"), TRACKER_VIEWS, () => tracker.view, (id) => {
+    tracker.view = id;
+    drawChart();
+  });
+  buildChips($("#trackerRange"), TRACKER_RANGES, () => tracker.range, (id) => {
+    tracker.range = id;
+    drawChart();
+  });
+}
+
+function buildChips(box, items, current, onPick) {
+  if (!box) return;
+  box.innerHTML = "";
+  for (const item of items) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "chip";
+    b.textContent = item.label;
+    b.setAttribute("aria-pressed", String(current() === item.id));
+    b.addEventListener("click", () => {
+      $$(".chip", box).forEach((c) => c.setAttribute("aria-pressed", "false"));
+      b.setAttribute("aria-pressed", "true");
+      onPick(item.id);
+    });
+    box.appendChild(b);
+  }
+}
+
+function renderLegend(series) {
+  const box = $("#chartLegend");
+  if (!box) return;
+
+  if (!series || series.length === 0) {
+    box.innerHTML = "";
+    return;
+  }
+
+  box.innerHTML = series
+    .map((s) => {
+      const off = tracker.hidden.has(s.key);
+      return (
+        `<button type="button" class="legend-item ${off ? "off" : ""}" ` +
+        `data-key="${esc(s.key)}" style="--c:${s.color}">` +
+        `<i></i><span>${esc(s.label)}</span></button>`
+      );
+    })
+    .join("");
+
+  $$(".legend-item", box).forEach((b) => {
+    b.addEventListener("click", () => {
+      const key = b.dataset.key;
+      if (tracker.hidden.has(key)) tracker.hidden.delete(key);
+      else tracker.hidden.add(key);
+      drawChart();
+    });
+  });
+}
+
+function renderSpark() {
+  const svg = $("#trackerSpark svg");
+  const tape = tracker.tape;
+  if (!svg || !tape?.t?.length) return;
+
+  const totals = tape.t.map((_, i) => {
+    let sum = 0;
+    for (const iso in tape.dates) sum += tape.dates[iso][i] ?? 0;
+    return sum;
+  });
+
+  const W = 120;
+  const H = 26;
+  const pad = 2;
+  let max = Math.max(1, ...totals);
+  let min = Math.min(...totals);
+  if (max === min) {
+    // Flat so far — draw it down the middle rather than pinned to the floor.
+    max = min + 1;
+    min = min - 1;
+  }
+
+  const stride = Math.max(1, Math.ceil(totals.length / 120));
+  const pts = [];
+  for (let i = 0; i < totals.length; i += stride) {
+    const x = pad + (i / Math.max(1, totals.length - 1)) * (W - pad * 2);
+    const y = H - pad - ((totals[i] - min) / (max - min)) * (H - pad * 2);
+    pts.push(`${x.toFixed(1)},${y.toFixed(1)}`);
+  }
+  // Always include the final point so the line ends at "now".
+  const lastX = W - pad;
+  const lastY = H - pad - ((totals[totals.length - 1] - min) / (max - min)) * (H - pad * 2);
+  pts.push(`${lastX.toFixed(1)},${lastY.toFixed(1)}`);
+
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  svg.innerHTML =
+    `<polyline points="${pts.join(" ")}" fill="none" stroke="var(--good)" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/>` +
+    `<circle cx="${lastX.toFixed(1)}" cy="${lastY.toFixed(1)}" r="2.2" fill="var(--good)"/>`;
+}
+
+function updateTrackerState() {
+  const tape = tracker.tape;
+  if (!tape) return;
+  const last = Date.parse(tape.t[tape.t.length - 1]);
+  const ageMin = Math.max(0, Math.round((Date.now() - last) / 60000));
+  const age =
+    ageMin < 1 ? "just now" : ageMin < 60 ? `${ageMin} min ago` : `${Math.round(ageMin / 60)} h ago`;
+  const n = tape.t.length;
+  $("#trackerState").textContent = `${n} sample${n === 1 ? "" : "s"} · ${age}`;
+}
+
+// --- tracker formatting helpers ---
+
+function dateShort(iso) {
+  const d = new Date(`${iso}T12:00:00`);
+  return `${DOW[d.getDay()]} ${d.getDate()}`;
+}
+
+function sessionLabel(id) {
+  const s = state.index.sessions.find((x) => String(x.id) === String(id));
+  if (!s) return `#${id}`;
+  const d = new Date(`${s.date}T12:00:00`);
+  return `${DOW[d.getDay()]} ${d.getDate()} · ${fmtTime(s.start)} · ${shortName(s.theatreName)}`;
+}
+
+function fmtNum(n) {
+  if (n >= 1000) {
+    const k = n / 1000;
+    return `${k >= 10 ? Math.round(k) : k.toFixed(1)}k`;
+  }
+  return String(n);
+}
+
+function fmtAxisTime(ms, spanMs) {
+  const d = new Date(ms);
+  if (spanMs <= 36 * 3600 * 1000) {
+    return d.toLocaleTimeString("en-CA", { hour: "2-digit", minute: "2-digit" });
+  }
+  return d.toLocaleDateString("en-CA", { month: "short", day: "numeric" });
+}
+
+function fmtTipTime(ms) {
+  return new Date(ms).toLocaleString("en-CA", {
+    weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit",
+  });
+}
 
 // ---------------------------------------------------------------------------
 

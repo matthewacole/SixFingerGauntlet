@@ -41,6 +41,49 @@
 
 <div class="banner" id="banner" hidden></div>
 
+<section class="tracker" id="tracker" hidden>
+  <button class="tracker-head" id="trackerToggle" type="button" aria-expanded="false" aria-controls="trackerBody">
+    <span class="tracker-title">📈 &nbsp;Seat fluctuation</span>
+    <span class="tracker-spark" id="trackerSpark" aria-hidden="true">
+      <svg viewBox="0 0 120 26"></svg>
+    </span>
+    <span class="tracker-state" id="trackerState">loading…</span>
+    <span class="tracker-caret" aria-hidden="true">▾</span>
+  </button>
+
+  <div class="tracker-body" id="trackerBody" hidden>
+    <div class="tracker-bar">
+      <div class="ctrl">
+        <span class="ctrl-label">View</span>
+        <div class="chips" id="trackerView" role="group" aria-label="Chart view"></div>
+      </div>
+
+      <div class="ctrl">
+        <span class="ctrl-label">Range</span>
+        <div class="chips" id="trackerRange" role="group" aria-label="Time range"></div>
+      </div>
+
+      <label class="toggle">
+        <input type="checkbox" id="trackerMarkers" checked>
+        <span>Mark jumps</span>
+      </label>
+    </div>
+
+    <div class="chart-wrap" id="chartWrap">
+      <div class="chart-empty" id="chartEmpty" hidden></div>
+      <svg id="chart" role="img" aria-label="Good seats over time"></svg>
+      <div class="chart-tip" id="chartTip" hidden></div>
+    </div>
+
+    <div class="chart-legend" id="chartLegend"></div>
+
+    <p class="chart-note">
+      One point per 15-minute refresh. ▲ seats opened up · ▼ seats were taken.
+      Hover the chart for exact values. In <strong>Showings</strong>, star a seat row to track it here.
+    </p>
+  </div>
+</section>
+
 <main id="main">
   <div class="loading">Loading seat data…</div>
 </main>

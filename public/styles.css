@@ -693,6 +693,147 @@ main {
   box-sizing: border-box;
 }
 
+/* ---------- fluctuation tracker ---------- */
+
+.tracker {
+  max-width: 1180px;
+  margin: 0 auto 18px;
+  padding: 0 20px;
+}
+
+.tracker-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 11px 16px;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 650;
+  cursor: pointer;
+  text-align: left;
+  transition: border-color .15s;
+}
+.tracker-head:hover { border-color: #3d475c; }
+.tracker-head.open { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+
+.tracker-title { flex: 0 0 auto; }
+
+.tracker-spark {
+  display: inline-flex;
+  align-items: center;
+  margin-left: auto;
+  flex: 0 1 120px;
+}
+.tracker-spark svg { width: 120px; height: 26px; display: block; }
+
+.tracker-state {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 3px 10px;
+  white-space: nowrap;
+}
+
+.tracker-caret {
+  color: var(--muted);
+  font-size: 12px;
+  transition: transform .18s;
+}
+.tracker-head.open .tracker-caret { transform: rotate(180deg); }
+
+.tracker-body {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-top: none;
+  border-radius: 0 0 var(--radius) var(--radius);
+  padding: 14px 16px 16px;
+}
+
+.tracker-bar {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.chart-wrap { position: relative; }
+
+#chart { display: block; width: 100%; height: auto; min-height: 200px; }
+
+.chart-empty {
+  color: var(--muted);
+  text-align: center;
+  padding: 46px 20px;
+  font-size: 13.5px;
+}
+
+#chart .grid { stroke: var(--line); stroke-width: 1; }
+#chart .axis { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+#chart .line { fill: none; stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round; opacity: .9; }
+#chart .cross { stroke: #cbd5e1; stroke-width: 1; stroke-dasharray: 3 3; opacity: .5; }
+#chart .mk { opacity: .9; }
+#chart .mk.up { fill: var(--good); }
+#chart .mk.down { fill: #f87171; }
+
+.chart-tip {
+  position: absolute;
+  z-index: 5;
+  min-width: 180px;
+  background: rgba(20, 24, 33, .97);
+  border: 1px solid #3d475c;
+  border-radius: 9px;
+  padding: 9px 11px;
+  font-size: 12px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, .5);
+  pointer-events: none;
+}
+.tip-time { color: var(--muted); font-size: 11px; margin-bottom: 6px; white-space: nowrap; }
+.tip-list { display: flex; flex-direction: column; gap: 4px; }
+.tip-row { display: flex; align-items: center; gap: 7px; white-space: nowrap; }
+.tip-row i { width: 8px; height: 8px; border-radius: 2px; flex: 0 0 8px; }
+.tip-name { color: #cbd5e1; max-width: 150px; overflow: hidden; text-overflow: ellipsis; }
+.tip-val { margin-left: auto; font-weight: 700; font-variant-numeric: tabular-nums; }
+.tip-d { font-size: 11px; color: var(--muted); min-width: 34px; text-align: right; font-variant-numeric: tabular-nums; }
+.tip-d.up { color: var(--good); }
+.tip-d.down { color: #f87171; }
+
+.chart-legend { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: none;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 11.5px;
+  padding: 3px 10px;
+  cursor: pointer;
+  transition: all .15s;
+}
+.legend-item:hover { color: var(--text); border-color: #3d475c; }
+.legend-item i { width: 9px; height: 9px; border-radius: 2px; background: var(--c); flex: 0 0 9px; }
+.legend-item.off { opacity: .35; text-decoration: line-through; }
+
+.chart-note { color: var(--muted); font-size: 11.5px; margin: 10px 0 0; }
+
+.btn.watch { padding: 7px 9px; line-height: 1; color: var(--muted); }
+.btn.watch:hover { color: var(--accent); border-color: var(--accent); }
+.btn.watch.on {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: rgba(245, 197, 24, .12);
+}
+
 /* ---------- footer ---------- */
 
 .foot {
@@ -711,4 +852,7 @@ main {
   .actions { flex-wrap: wrap; }
   .top-inner { flex-direction: column; gap: 6px; }
   .stamp { text-align: left; }
+  .tracker-spark { display: none; }
+  .tracker-state { margin-left: auto; }
+  .tracker-head { gap: 8px; flex-wrap: wrap; }
 }

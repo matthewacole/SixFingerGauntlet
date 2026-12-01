@@ -4,6 +4,7 @@
 // Outputs:
 //   public/data/index.json          session index (no seat maps)
 //   public/data/seats/{id}.json     seat map per session (lazy-loaded by the UI)
+//   public/data/history.json        good-seat time series (sparse deltas)
 //
 // Cache:
 //   cache/layouts/{theatreId}__{auditorium}.json   seat-layout, byte-identical per auditorium
@@ -16,7 +17,12 @@ import { fileURLToPath } from "node:url";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const PUBLIC_DATA = path.join(ROOT, "public", "data");
 const SEATS_DIR = path.join(PUBLIC_DATA, "seats");
+const HISTORY_FILE = path.join(PUBLIC_DATA, "history.json");
 const LAYOUT_CACHE = path.join(ROOT, "cache", "layouts");
+
+// Safety cap only — 30,000 samples is ~10 months at a 15-minute cadence.
+// At the real cadence the opening-week window produces ~3,000.
+const HISTORY_MAX_SAMPLES = 30000;
 
 // ---------------------------------------------------------------------------
 // Config
@@ -541,6 +547,14 @@ async function main() {
   await mkdir(PUBLIC_DATA, { recursive: true });
   await writeFile(path.join(PUBLIC_DATA, "index.json"), JSON.stringify(index, null, 2));
 
+  // History is best-effort: a failure here must never fail the data job.
+  let historyStats = null;
+  try {
+    historyStats = await recordHistory(index.sessions, index.generatedAt);
+  } catch (err) {
+    console.warn(`[history] skipped: ${err.message}`);
+  }
+
   console.log("");
   console.log("Wrote public/data/index.json");
   console.log(`  sessions:        ${index.stats.withSeatMap}/${index.sessions.length} with seat maps`);
@@ -550,6 +564,101 @@ async function main() {
 
   const totalGood = index.sessions.reduce((n, s) => n + (s.counts?.goodSeats ?? 0), 0);
   console.log(`  good seats now:  ${totalGood}`);
+
+  if (historyStats) {
+    console.log(
+      `  history:         ${historyStats.samples} samples · ${historyStats.changed} changed · ` +
+        `${historyStats.bytes} bytes`,
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// History: a sparse time series of good seats per session.
+//
+// Storing every session every 15 minutes would be ~9 MB by opening night.
+// Most sessions do not change between runs, so only the deltas are kept:
+//
+//   { v: 1, baseAt, base: { sessionId: goodSeats }, samples: [{ t, d: {...} }] }
+//
+// Replaying `samples` over `base` reconstructs any point in time. The site
+// derives date/theatre/showing series from that replay.
+//
+// Sessions with no seat map this run (counts === null) are carried forward
+// untouched — a transient Cineplex failure must not look like seats vanishing.
+// ---------------------------------------------------------------------------
+
+async function recordHistory(sessions, nowIso) {
+  const current = new Map();
+  for (const s of sessions) {
+    const n = s.counts?.goodSeats;
+    if (Number.isFinite(n)) current.set(String(s.id), n);
+  }
+
+  let hist = null;
+  try {
+    const parsed = JSON.parse(await readFile(HISTORY_FILE, "utf8"));
+    if (
+      parsed &&
+      parsed.v === 1 &&
+      parsed.base &&
+      typeof parsed.base === "object" &&
+      Array.isArray(parsed.samples)
+    ) {
+      hist = parsed;
+    }
+  } catch {
+    // Missing or corrupt file — start a fresh baseline rather than crash.
+  }
+
+  let changed = 0;
+
+  if (!hist) {
+    hist = {
+      v: 1,
+      baseAt: nowIso,
+      base: Object.fromEntries(current),
+      samples: [],
+    };
+    changed = current.size;
+  } else {
+    // Recover the last recorded state so the delta is against what the site
+    // already knows, not against this run's own data.
+    const prev = new Map(Object.entries(hist.base));
+    for (const smp of hist.samples) {
+      for (const [id, v] of Object.entries(smp.d ?? {})) prev.set(id, v);
+    }
+
+    const d = {};
+    for (const [id, v] of current) {
+      if (prev.get(id) !== v) d[id] = v;
+    }
+    changed = Object.keys(d).length;
+
+    // An empty delta still gets a timestamp so the chart has a point for
+    // every refresh — a flat line is information too.
+    hist.samples.push({ t: nowIso, d });
+
+    if (hist.samples.length > HISTORY_MAX_SAMPLES) {
+      // Fold the oldest deltas into the baseline so replay stays correct.
+      const drop = hist.samples.length - HISTORY_MAX_SAMPLES;
+      for (let i = 0; i < drop; i++) {
+        const smp = hist.samples[i];
+        for (const [id, v] of Object.entries(smp.d ?? {})) hist.base[id] = v;
+        hist.baseAt = smp.t;
+      }
+      hist.samples = hist.samples.slice(drop);
+    }
+  }
+
+  const serialized = JSON.stringify(hist);
+  await writeFile(HISTORY_FILE, serialized);
+
+  return {
+    samples: hist.samples.length + 1,
+    changed,
+    bytes: serialized.length,
+  };
 }
 
 main().catch((err) => {
