@@ -3,6 +3,8 @@
 //
 // Env:
 //   NTFY_TOPIC   ntfy.sh topic name (GitHub repo secret). Missing -> sends nothing.
+//   NTFY_DRY=1   print the built message instead of sending (local testing).
+//                Never commits state.json, so the next real run still alerts.
 //
 // Non-negotiable rules (see plan §8):
 //   1. Send FIRST, commit state.json only after ntfy confirms HTTP 200.
@@ -22,6 +24,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const INDEX_PATH = path.join(ROOT, "public", "data", "index.json");
 const CONFIG_PATH = path.join(ROOT, "public", "data", "alert-config.json");
 const STATE_PATH = path.join(ROOT, "state.json");
+const EVENTS_PATH = path.join(ROOT, "public", "data", "events.json");
 
 const DEFAULT_CONFIG = {
   enabled: true,
@@ -37,6 +40,7 @@ const STALE_AFTER_MIN = 30; // daytime runs every ~5 min, nights every ~15: 30 =
 const MAX_BODY = 3500;      // ntfy hard cap is 4096 bytes
 const MAX_NEW_LINES = 6;
 const MAX_JUMP_LINES = 8;
+const MAX_SEAT_LABELS = 6;  // labels per jump line; "+N" covers the rest
 
 const DOW = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
@@ -107,6 +111,7 @@ function buildBaseline(index, dataStale) {
 async function main() {
   const cfg = { ...DEFAULT_CONFIG, ...(await loadJson(CONFIG_PATH) ?? {}) };
   const index = await loadJson(INDEX_PATH);
+  const events = await loadJson(EVENTS_PATH);
 
   if (!index || !Array.isArray(index.sessions)) {
     log("no usable index.json — nothing to do");
@@ -187,6 +192,27 @@ async function main() {
     return;
   }
 
+  // Seats that opened during THIS poll, straight from the ledger. recordLedger
+  // stamps appearedMs with index.generatedAt, so an exact match is the safe
+  // join: a stale events.json (fetch crashed, index unchanged) matches nothing
+  // and the lines simply go out without seat labels.
+  const runMs = Date.parse(index.generatedAt);
+  const opened = new Map(); // sessionId -> { labels: string[], total: number }
+  for (const e of events?.events ?? []) {
+    if (e[3] !== runMs) continue;
+    const sid = String(e[2]);
+    let rec = opened.get(sid);
+    if (!rec) opened.set(sid, (rec = { labels: [], total: 0 }));
+    rec.total++;
+    if (rec.labels.length < MAX_SEAT_LABELS) rec.labels.push(String(e[1]));
+  }
+  const openedNote = (s) => {
+    const rec = opened.get(String(s.id));
+    if (!rec || rec.total === 0) return "";
+    const extra = rec.total - rec.labels.length;
+    return ` · opened ${rec.labels.join(", ")}${extra > 0 ? ` +${extra}` : ""}`;
+  };
+
   // --- Build ONE batched message. ---
   const prioDates = new Set(cfg.priorityDates ?? []);
   const lines = [];
@@ -194,8 +220,10 @@ async function main() {
 
   for (const s of news.slice(0, MAX_NEW_LINES)) {
     if (prioDates.has(s.date)) urgent = true;
+    const good = s.counts?.goodSeats;
     lines.push(
-      `NEW · ${fmtDay(s.date)} · ${shortName(s.theatreName)} · ${fmtTime(s.start)} · ${s.auditorium}`,
+      `NEW · ${fmtDay(s.date)} · ${shortName(s.theatreName)} · ${fmtTime(s.start)} · ${s.auditorium}` +
+      (good == null ? "" : ` · ${good} good seat${good === 1 ? "" : "s"}`),
     );
   }
   if (news.length > MAX_NEW_LINES) {
@@ -206,7 +234,8 @@ async function main() {
     if (prioDates.has(j.s.date)) urgent = true;
     lines.push(
       `+${j.delta} seats · ${fmtDay(j.s.date)} · ${shortName(j.s.theatreName)} · ` +
-      `${fmtTime(j.s.start)} · ${j.s.auditorium} (${j.before} → ${j.cur})`,
+      `${fmtTime(j.s.start)} · ${j.s.auditorium} (${j.before} → ${j.cur})` +
+      openedNote(j.s),
     );
   }
   if (jumps.length > MAX_JUMP_LINES) {
@@ -219,6 +248,16 @@ async function main() {
 
   if (Buffer.byteLength(body, "utf8") > MAX_BODY) {
     body = body.slice(0, MAX_BODY - 60) + "\n…(truncated — see the site for the rest)";
+  }
+
+  // Local testing: show exactly what would be sent, commit nothing. State is
+  // always written only after a confirmed send, so a dry run cannot lose an
+  // alert — the next real run recomputes the same triggers.
+  const priority = urgent ? "urgent" : "high";
+  if (process.env.NTFY_DRY === "1") {
+    log(`dry run (priority ${priority}) — body:\n${body}\n--- end of body ---`);
+    log("dry run: nothing sent, state NOT committed");
+    return;
   }
 
   // --- Delivery. Send first; commit state only on confirmed success. ---
@@ -235,7 +274,7 @@ async function main() {
   const headers = {
     // HTTP header values must be Latin-1 — no em dashes or other Unicode.
     Title: urgent ? "URGENT: Doomsday seats" : "Doomsday seats",
-    Priority: urgent ? "urgent" : "high",
+    Priority: priority,
     Tags: urgent ? "rotating_light" : "tada",
   };
   if (actionUrl) headers.Actions = `view, Book now, ${actionUrl}`;

@@ -19,10 +19,12 @@
 // at five-minute speed.
 //
 // Usage: node scripts/cadence.mjs <fetch-step-outcome>
-// Prints `sleep=NNN` and `level=N` lines for $GITHUB_OUTPUT and writes
-// cadence.json, which the workflow commits with the data.
+// Writes `sleep=NNN` and `level=N` to $GITHUB_OUTPUT — GitHub Actions does not
+// read step outputs from stdout, and a missing output silently falls back to
+// the chain's `|| 780` default. Also writes cadence.json, which the workflow
+// commits with the data, and prints the same values for local runs.
 
-import { readFile, writeFile } from "node:fs/promises";
+import { appendFile, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -91,6 +93,13 @@ const record = {
   at: now.toISOString(),
 };
 await writeFile(CADENCE_FILE, `${JSON.stringify(record, null, 2)}\n`);
+
+// The chain job reads needs.refresh.outputs.sleep, which is populated only from
+// $GITHUB_OUTPUT. Absent locally, which is fine — the printed lines are for
+// humans there.
+if (process.env.GITHUB_OUTPUT) {
+  await appendFile(process.env.GITHUB_OUTPUT, `sleep=${sleep}\nlevel=${level}\n`);
+}
 
 console.log(
   `cadence: level ${level} · ${failures} failed request${failures === 1 ? "" : "s"}` +
