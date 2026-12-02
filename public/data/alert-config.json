@@ -1,22 +1,19 @@
 {
-  "_comment": "Shared source of truth for alerts. Read by public/app.js (settings UI) and scripts/notify.mjs (the GitHub Actions alert job).",
   "enabled": true,
-  "_theatres_comment": "Theatre IDs that push alerts. All 13 still appear on the site regardless. 7130=Yonge-Dundas, 7260=Queensway, 7402=Scotiabank, 7400=Yonge-Eglinton, 7406=Yorkdale, 7298=Empress Walk, 7199=Varsity, 7408=Vaughan, 7115=Fairview, 7253=Eglinton, 7404=Scarborough, 7139=Don Mills, 7240=Morningside",
   "theatres": [
     7130,
-    7260,
     7402,
-    7400
+    7199
   ],
-  "_excludeFormats_comment": "Screening types to IGNORE for alerts. A showing carrying any of these never triggers. Matched case-insensitively against experienceTypes, e.g. \"3D\", \"D-BOX\", \"ScreenX\", \"Regular\".",
-  "excludeFormats": [],
-  "_threshold_comment": "Alert when good seats in one showing rise by this many or more, compared to the previous refresh.",
+  "excludeFormats": [
+    "3D",
+    "ScreenX",
+    "VIP 19+"
+  ],
   "threshold": 1,
-  "_priorityDates_comment": "Dates whose alerts send with ntfy Priority: urgent (breaks through silent / DND mode). All other dates send Priority: high.",
   "priorityDates": [
     "2026-12-17"
   ],
-  "_dates_comment": "Only these dates are polled for alerts.",
   "dates": [
     "2026-12-17",
     "2026-12-18",
@@ -24,6 +21,5 @@
     "2026-12-20",
     "2026-12-21"
   ],
-  "_siteUrl_comment": "Absolute URL of the deployed site. Used as the notification's action button when a message covers multiple showings. Leave empty to omit the button.",
   "siteUrl": ""
 }
