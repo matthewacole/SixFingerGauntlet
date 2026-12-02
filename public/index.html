@@ -5,22 +5,36 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Doomsday Seat Finder — Toronto &amp; Vaughan</title>
 <meta name="description" content="Opening-week seat availability for Avengers: Doomsday across 13 Cineplex theatres in Toronto and Vaughan.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23f5c518'/%3E%3Cpath d='M9 23V9h4l3 5 3-5h4v14h-4v-8l-3 5-3-5v8z' fill='%230d1117'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
 
 <header class="top">
-  <div class="top-inner">
+  <div class="appbar">
     <div class="brand">
       <h1>Doomsday Seat Finder</h1>
       <p class="sub">Avengers: Doomsday · Toronto &amp; Vaughan · opening week</p>
     </div>
-    <div class="stamp" id="stamp">loading…</div>
+    <div class="appbar-right">
+      <span class="stamp" id="stamp">loading…</span>
+      <button class="filter-btn" id="filterBtn" type="button" aria-expanded="false" aria-controls="filterSheet">
+        Filters <span class="filter-count" id="filterCount" hidden>0</span>
+      </button>
+    </div>
   </div>
 
   <nav class="datestrip" id="datestrip" aria-label="Choose a date"></nav>
 
-  <div class="controls">
+  <div class="sheet-scrim" id="sheetScrim" hidden></div>
+
+  <div class="controls" id="filterSheet">
+    <div class="sheet-head">
+      <span class="sheet-grip" aria-hidden="true"></span>
+      <h2>Filters</h2>
+      <button class="sheet-done" id="sheetDone" type="button">Done</button>
+    </div>
+
     <div class="ctrl">
       <span class="ctrl-label">Sort</span>
       <div class="chips" id="sortChips" role="group" aria-label="Sort results"></div>
@@ -44,9 +58,11 @@
 <section class="tracker" id="tracker" hidden>
   <button class="tracker-head" id="trackerToggle" type="button" aria-expanded="false" aria-controls="trackerBody">
     <span class="tracker-title">📈 &nbsp;Seat fluctuation</span>
-    <span class="tracker-spark" id="trackerSpark" aria-hidden="true">
-      <svg viewBox="0 0 120 26"></svg>
+    <span class="tracker-summary">
+      <strong id="trackerTotal">—</strong>
+      <span class="tracker-delta" id="trackerDelta">—</span>
     </span>
+    <svg class="tracker-spark" id="trackerSpark" aria-hidden="true"></svg>
     <span class="tracker-state" id="trackerState">loading…</span>
     <span class="tracker-caret" aria-hidden="true">▾</span>
   </button>
@@ -63,23 +79,33 @@
         <div class="chips" id="trackerRange" role="group" aria-label="Time range"></div>
       </div>
 
+      <div class="ctrl">
+        <span class="ctrl-label">Scale</span>
+        <div class="chips" id="trackerScale" role="group" aria-label="Chart scale"></div>
+      </div>
+
       <label class="toggle">
         <input type="checkbox" id="trackerMarkers" checked>
         <span>Mark jumps</span>
       </label>
     </div>
 
+    <div class="tracker-kpis" id="trackerKpis"></div>
+    <div class="chart-grid" id="chartGrid"></div>
+
     <div class="chart-wrap" id="chartWrap">
       <div class="chart-empty" id="chartEmpty" hidden></div>
-      <svg id="chart" role="img" aria-label="Good seats over time"></svg>
+      <svg id="chart" role="img" aria-label="Seats remaining over time"></svg>
+      <svg id="chartFlow" aria-hidden="true"></svg>
       <div class="chart-tip" id="chartTip" hidden></div>
     </div>
 
     <div class="chart-legend" id="chartLegend"></div>
 
     <p class="chart-note">
-      One point per refresh — about every 5 minutes by day, 15 overnight. ▲ seats opened up · ▼ seats were taken.
-      Hover the chart for exact values. In <strong>Showings</strong>, star a seat row to track it here.
+      One point per refresh — about every 5 minutes by day, 15 overnight.
+      Bars show net seats opened (green) or taken (red) per 30 minutes.
+      Tap or hover the chart for exact values.
     </p>
   </div>
 </section>
@@ -114,7 +140,8 @@
     <p class="chart-note">
       Every seat here was available but empty at one refresh and gone at a later one — a real
       ticket, or a seat released and re-held. Detection is one refresh apart, so a seat that
-      appeared and sold between two polls is invisible. Click a row to jump to that showing.
+      appeared and sold between two polls is invisible. Tap a showing to jump to it; tap a seat
+      to open the map.
     </p>
   </div>
 </section>
@@ -126,99 +153,128 @@
 <section class="notify" id="notify">
   <button class="notify-head" id="notifyToggle" type="button" aria-expanded="false" aria-controls="notifyBody">
     <span class="notify-title">🔔 &nbsp;Notifications</span>
-    <span class="notify-state" id="notifyState">ntfy · not configured</span>
+    <span class="notify-state" id="notifyState">not configured</span>
     <span class="notify-caret" aria-hidden="true">▾</span>
   </button>
 
   <div class="notify-body" id="notifyBody" hidden>
-    <p class="notify-intro">
-      Alerts are pushed by the GitHub Actions job, not this page. Set it up once:
-    </p>
-
-    <ol class="steps">
-      <li>
-        Install the <strong>ntfy app</strong> (Android / iOS) or open
-        <a href="https://ntfy.sh" target="_blank" rel="noopener">ntfy.sh</a> in a browser.
-        The app gives real push notifications.
-      </li>
-      <li>
-        Choose a <strong>long random topic name</strong> and press Subscribe.
-        There is no account — <em>the topic name is the password</em>, so make it unguessable
-        (letters, digits, <code>-</code>, <code>_</code>, up to 64 chars).
-      </li>
-      <li>
-        Paste it below and send a test to confirm it reaches your device.
-      </li>
-      <li>
-        When you publish the repo, add it as a repository secret named
-        <code>NTFY_TOPIC</code> (Settings → Secrets and variables → Actions).
-      </li>
-    </ol>
-
-    <div class="notify-test">
-      <input type="password" id="topicInput" placeholder="e.g. doomsday-seats-7f3k2j9xq4"
-             autocomplete="off" spellcheck="false" aria-label="ntfy topic name">
-      <button class="btn primary" id="testBtn" type="button">Send test</button>
+    <div class="notify-steps" role="tablist" aria-label="Notification setup steps">
+      <button class="nstep-btn" id="stepConnectBtn" type="button" role="tab" aria-selected="true" aria-controls="stepConnect" data-step="connect">1 · Connect</button>
+      <button class="nstep-btn" id="stepRulesBtn" type="button" role="tab" aria-selected="false" aria-controls="stepRules" data-step="rules">2 · Rules</button>
+      <button class="nstep-btn" id="stepPublishBtn" type="button" role="tab" aria-selected="false" aria-controls="stepPublish" data-step="publish">3 · Publish</button>
     </div>
-    <p class="notify-msg" id="testMsg" role="status"></p>
 
-    <div class="settings">
-      <div class="settings-head">
-        <h3>Alert settings</h3>
-        <span class="settings-note">applies to the GitHub Actions job</span>
+    <section class="nstep" id="stepConnect" role="tabpanel" aria-labelledby="stepConnectBtn" data-step="connect">
+      <h3>Connect ntfy</h3>
+      <p class="nlead">
+        Alerts go through <a href="https://ntfy.sh" target="_blank" rel="noopener">ntfy</a>, a free push service.
+        Pick a private topic, subscribe on your phone, then send a test.
+      </p>
+
+      <div class="topic-row">
+        <input type="password" id="topicInput" placeholder="doomsday-seats-7f3k2j9xq4"
+               autocomplete="off" spellcheck="false" aria-label="ntfy topic name">
+        <button class="btn" id="topicReveal" type="button" aria-pressed="false">Show</button>
+        <button class="btn" id="topicGenerate" type="button">Generate</button>
       </div>
 
-      <div class="set-block">
-        <div class="set-label">
-          Theatres to poll
-          <span class="set-hint" id="theatreCount"></span>
-        </div>
-        <div class="theatre-grid" id="alertTheatres" role="group" aria-label="Theatres to alert on"></div>
-        <div class="set-quick">
-          <button type="button" class="mini" id="selAllTheatres">all 13</button>
-          <button type="button" class="mini" id="selNoneTheatres">none</button>
-          <button type="button" class="mini" id="selDefaultTheatres">default 4</button>
-        </div>
+      <div class="topic-links">
+        <a class="mini" id="topicOpen" href="https://ntfy.sh" target="_blank" rel="noopener">Open topic ↗</a>
+        <button class="mini" id="topicCopy" type="button">Copy topic</button>
       </div>
 
-      <div class="set-block">
-        <div class="set-label">
-          Screening types to avoid
-          <span class="set-hint">these never alert</span>
-        </div>
-        <div class="chips" id="alertFormats" role="group" aria-label="Formats to exclude from alerts"></div>
-      </div>
-
-      <div class="set-block set-inline">
-        <label class="set-label" for="alertThreshold">Alert when seats jump by</label>
-        <input type="number" id="alertThreshold" min="1" max="50" step="1" value="1">
-        <span class="set-hint">or more, in a single showing</span>
-      </div>
-
-      <div class="set-block">
-        <div class="set-label">
-          Send as urgent
-          <span class="set-hint">these break through silent / DND mode</span>
-        </div>
-        <div class="chips" id="priorityDates" role="group" aria-label="Dates to alert with urgent priority"></div>
-      </div>
-
-      <div class="set-actions">
-        <button class="btn primary" id="saveConfig" type="button">Save settings</button>
-        <span class="notify-msg" id="configMsg" role="status"></span>
+      <div class="nstep-actions">
+        <button class="btn primary" id="testBtn" type="button">Send test</button>
+        <span class="notify-msg" id="testMsg" role="status" aria-live="polite"></span>
       </div>
 
       <details class="notify-detail">
-        <summary>Current config <span class="cfg-badge" id="cfgBadge"></span></summary>
-        <textarea class="cfg-view" id="cfgView" readonly rows="9" spellcheck="false"></textarea>
-        <p class="set-hint">
-          This file is committed to the repo as
-          <code>public/data/alert-config.json</code> and read by both this page and the
-          alert job. Saving here writes it locally; paste the JSON into the repo when
-          you publish.
-        </p>
+        <summary>How to subscribe</summary>
+        <ol class="steps">
+          <li>Install the <strong>ntfy app</strong> (Android / iOS), or open ntfy.sh in a browser.</li>
+          <li>Subscribe to the topic above. The topic name is the password — keep it private.</li>
+          <li>Allow notifications, then send the test.</li>
+        </ol>
       </details>
-    </div>
+    </section>
+
+    <section class="nstep" id="stepRules" role="tabpanel" aria-labelledby="stepRulesBtn" data-step="rules" hidden>
+      <h3>Choose what to watch</h3>
+      <div class="nsum" id="ruleSummary"></div>
+
+      <fieldset class="set-block">
+        <legend class="set-label">Theatres <span class="set-hint" id="theatreCount"></span></legend>
+        <div class="theatre-grid" id="alertTheatres"></div>
+        <div class="set-quick">
+          <button class="mini" id="selAllTheatres" type="button">All</button>
+          <button class="mini" id="selNoneTheatres" type="button">None</button>
+          <button class="mini" id="selDefaultTheatres" type="button">Default 4</button>
+        </div>
+      </fieldset>
+
+      <fieldset class="set-block">
+        <legend class="set-label">Never alert for these formats <span class="set-hint">everything else alerts</span></legend>
+        <div class="chips" id="alertFormats"></div>
+        <button class="mini" id="clearFormats" type="button" hidden>Clear</button>
+      </fieldset>
+
+      <div class="set-block">
+        <span class="set-label" id="thresholdLabel">Alert when good seats open at once</span>
+        <div class="threshold-row">
+          <button class="step-btn" id="thresholdMinus" type="button" aria-label="Decrease threshold">−</button>
+          <input type="number" id="alertThreshold" min="1" max="50" step="1" value="1" aria-labelledby="thresholdLabel">
+          <button class="step-btn" id="thresholdPlus" type="button" aria-label="Increase threshold">+</button>
+          <div class="preset-row">
+            <button class="mini" data-threshold="1" type="button">1</button>
+            <button class="mini" data-threshold="2" type="button">2</button>
+            <button class="mini" data-threshold="4" type="button">4</button>
+          </div>
+        </div>
+        <p class="set-hint" id="thresholdHint"></p>
+      </div>
+
+      <fieldset class="set-block">
+        <legend class="set-label">Send as urgent <span class="set-hint">breaks through silent / DND</span></legend>
+        <div class="chips" id="priorityDates"></div>
+        <button class="mini" id="clearPriority" type="button">None</button>
+      </fieldset>
+    </section>
+
+    <section class="nstep" id="stepPublish" role="tabpanel" aria-labelledby="stepPublishBtn" data-step="publish" hidden>
+      <h3>Publish</h3>
+      <p class="nlead">
+        This page cannot write to the repo. Save a draft here, then commit the JSON and set the secret once.
+      </p>
+
+      <table class="publish-map">
+        <thead><tr><th>What</th><th>Lives in</th><th>Read by</th></tr></thead>
+        <tbody>
+          <tr><td>Topic</td><td><code>NTFY_TOPIC</code> secret</td><td><code>notify.mjs</code></td></tr>
+          <tr><td>Rules</td><td><code>public/data/alert-config.json</code></td><td>this page + <code>notify.mjs</code></td></tr>
+        </tbody>
+      </table>
+
+      <div class="publish-actions">
+        <button class="btn primary" id="saveConfig" type="button">Save on this device</button>
+        <button class="btn" id="copyConfig" type="button">Copy JSON</button>
+        <button class="btn" id="downloadConfig" type="button">Download</button>
+        <a class="btn" id="openGitHubConfig" href="https://github.com/matthewacole/SixFingerGauntlet/edit/main/public/data/alert-config.json" target="_blank" rel="noopener">Open GitHub file ↗</a>
+        <a class="btn" id="openGitHubSecret" href="https://github.com/matthewacole/SixFingerGauntlet/settings/secrets/actions" target="_blank" rel="noopener">Set NTFY_TOPIC ↗</a>
+      </div>
+      <p class="notify-msg" id="configMsg" role="status" aria-live="polite"></p>
+
+      <div class="draft-note" id="draftNote" hidden>
+        <strong>Local draft</strong> — not yet in the repo.
+        <button class="mini" id="discardDraft" type="button">Discard</button>
+      </div>
+
+      <details class="notify-detail">
+        <summary>Preview JSON <span class="cfg-badge" id="cfgBadge"></span></summary>
+        <pre class="cfg-view" id="cfgView"></pre>
+      </details>
+
+      <div class="alert-preview" id="alertPreview"></div>
+    </section>
 
     <details class="notify-detail">
       <summary>What triggers an alert</summary>
@@ -226,12 +282,10 @@
         <li>A <strong>new showtime</strong> or a <strong>new date</strong> appears.</li>
         <li>Good seats in one showing jump by <strong><span id="thresholdText">1</span> or more</strong> at once.</li>
         <li>Only the theatres ticked above push alerts. The rest still appear on the site.</li>
-        <li>Screening types marked <em>avoid</em> never alert, even if seats open up.</li>
-        <li>Dates marked <em>Send as urgent</em> ring through silent mode —
-            <strong>Thu Dec 17</strong> by default. Other dates arrive normally.</li>
+        <li>Formats marked <em>never alert</em> are skipped, even if seats open up.</li>
+        <li>Dates marked <em>urgent</em> ring through silent mode. Other dates arrive normally.</li>
         <li>Dec 17–21 only. One batched message per refresh, never one per theatre.</li>
-        <li>If a refresh fails, the next run resets its baseline instead of
-            firing a false "seats jumped" alert.</li>
+        <li>If a refresh fails, the next run resets its baseline instead of firing a false alert.</li>
       </ul>
     </details>
   </div>

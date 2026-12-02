@@ -11,6 +11,8 @@ const state = {
   hidden: new Set(), // lowercased format names the user chose to hide
   hideEmpty: false,
   alert: null, // alert-config.json — shared with the alert job
+  alertFile: null, // the rules as committed to the repo
+  alertDirty: false, // unsaved edits in this panel
   watch: new Set(), // session ids starred for the fluctuation chart
 };
 
@@ -74,6 +76,7 @@ async function boot() {
   renderDateStrip();
   renderSortChips();
   renderHideChips();
+  wireFilterSheet();
   render();
   wireNotifyPanel();
   initTracker();
@@ -82,6 +85,7 @@ async function boot() {
 
   $("#hideEmpty").addEventListener("change", (e) => {
     state.hideEmpty = e.target.checked;
+    updateFilterCount();
     render();
   });
 
@@ -89,17 +93,78 @@ async function boot() {
     state.hidden.clear();
     saveHidden();
     renderHideChips();
+    updateFilterCount();
     render();
   });
+}
+
+// ---------------------------------------------------------------------------
+// Mobile filter sheet
+// ---------------------------------------------------------------------------
+
+function wireFilterSheet() {
+  const btn = $("#filterBtn");
+  const sheet = $("#filterSheet");
+  const scrim = $("#sheetScrim");
+  const done = $("#sheetDone");
+  if (!btn || !sheet) return;
+
+  const open = () => {
+    sheet.classList.add("open");
+    scrim.hidden = false;
+    btn.setAttribute("aria-expanded", "true");
+    document.body.classList.add("sheet-open");
+  };
+
+  const close = () => {
+    sheet.classList.remove("open");
+    scrim.hidden = true;
+    btn.setAttribute("aria-expanded", "false");
+    document.body.classList.remove("sheet-open");
+  };
+
+  btn.addEventListener("click", () => {
+    if (sheet.classList.contains("open")) close();
+    else open();
+  });
+  done.addEventListener("click", close);
+  scrim.addEventListener("click", close);
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && sheet.classList.contains("open")) close();
+  });
+
+  // Leaving the mobile breakpoint (rotation, resize) must not leave the page
+  // scroll-locked behind a sheet that is now the desktop filter bar.
+  const mq = window.matchMedia("(max-width: 760px)");
+  const onBreakpoint = (e) => {
+    if (!e.matches && sheet.classList.contains("open")) close();
+  };
+  if (mq.addEventListener) mq.addEventListener("change", onBreakpoint);
+  else if (mq.addListener) mq.addListener(onBreakpoint);
+
+  // Keep the sheet open while filters change; only the Done button closes it.
+  updateFilterCount();
+}
+
+function updateFilterCount() {
+  const badge = $("#filterCount");
+  if (!badge) return;
+  const n = state.hidden.size + (state.hideEmpty ? 1 : 0) + (state.sort !== "good" ? 1 : 0);
+  badge.hidden = n === 0;
+  badge.textContent = String(n);
 }
 
 // ---------------------------------------------------------------------------
 // Notification setup panel
 // ---------------------------------------------------------------------------
 
+const LS_TOPIC = "doomsday.ntfyTopic";
+const LS_ALERT = "doomsday.alertConfig";
+
 function wireNotifyPanel() {
   const toggle = $("#notifyToggle");
   const body = $("#notifyBody");
+  if (!toggle || !body) return;
 
   toggle.addEventListener("click", () => {
     const open = body.hidden;
@@ -108,21 +173,72 @@ function wireNotifyPanel() {
     toggle.classList.toggle("open", open);
   });
 
+  // --- step tabs ---
+  const stepBtns = $$(".nstep-btn");
+  const stepPanels = $$(".nstep");
+  const showStep = (step) => {
+    for (const b of stepBtns) {
+      b.setAttribute("aria-selected", String(b.dataset.step === step));
+    }
+    for (const p of stepPanels) p.hidden = p.dataset.step !== step;
+  };
+  for (const b of stepBtns) {
+    b.addEventListener("click", () => showStep(b.dataset.step));
+  }
+  showStep("connect");
+
+  // --- topic ---
   const input = $("#topicInput");
-  const btn = $("#testBtn");
+  const reveal = $("#topicReveal");
+  const testBtn = $("#testBtn");
   const msg = $("#testMsg");
 
-  // Restore a topic the user already tried, so they don't retype it.
+  const topicValue = () => input.value.trim();
+  const updateTopicLink = () => {
+    const t = topicValue();
+    $("#topicOpen").href = t
+      ? `https://ntfy.sh/${encodeURIComponent(t)}`
+      : "https://ntfy.sh";
+  };
+  input.addEventListener("input", updateTopicLink);
+
   try {
-    const saved = localStorage.getItem("doomsday.ntfyTopic");
+    const saved = localStorage.getItem(LS_TOPIC);
     if (saved) {
       input.value = saved;
       setNotifyState("topic entered · not verified");
     }
   } catch { /* ignore */ }
+  updateTopicLink();
 
-  btn.addEventListener("click", async () => {
-    const topic = input.value.trim();
+  reveal.addEventListener("click", () => {
+    const showing = input.type === "text";
+    input.type = showing ? "password" : "text";
+    reveal.textContent = showing ? "Show" : "Hide";
+    reveal.setAttribute("aria-pressed", String(!showing));
+  });
+
+  $("#topicGenerate").addEventListener("click", () => {
+    input.value = randomTopic();
+    updateTopicLink();
+    msg.className = "notify-msg";
+    msg.textContent = "New private topic generated. Subscribe to it on your phone.";
+  });
+
+  $("#topicCopy").addEventListener("click", async () => {
+    if (!topicValue()) {
+      msg.className = "notify-msg err";
+      msg.textContent = "Enter or generate a topic first.";
+      return;
+    }
+    const ok = await copyText(topicValue());
+    msg.className = ok ? "notify-msg ok" : "notify-msg err";
+    msg.textContent = ok ? "Topic copied." : "Could not copy — select the text and copy manually.";
+  });
+
+  // --- test (uses the current, unsaved rule selections) ---
+  testBtn.addEventListener("click", async () => {
+    const topic = topicValue();
     if (!topic) {
       msg.className = "notify-msg err";
       msg.textContent = "Enter a topic name first.";
@@ -134,8 +250,15 @@ function wireNotifyPanel() {
       return;
     }
 
-    btn.disabled = true;
-    btn.textContent = "Sending…";
+    const cfg = collectAlertConfig();
+    if (cfg.theatres.length === 0) {
+      msg.className = "notify-msg err";
+      msg.textContent = "Pick at least one theatre in step 2 before testing.";
+      return;
+    }
+
+    testBtn.disabled = true;
+    testBtn.textContent = "Sending…";
     msg.className = "notify-msg";
     msg.textContent = "";
 
@@ -146,11 +269,11 @@ function wireNotifyPanel() {
       const res = await fetch(`https://ntfy.sh/${encodeURIComponent(topic)}`, {
         method: "POST",
         headers: {
-          Title: "Doomsday Seat Finder",
-          Priority: "default",
-          Tags: "tada",
+          Title: "Doomsday test · your current rules",
+          Priority: cfg.priorityDates.length ? "high" : "default",
+          Tags: "clapper",
         },
-        body: "Test notification — your seat alerts are wired up. 🎬",
+        body: testMessage(cfg),
       });
 
       if (!res.ok) {
@@ -161,23 +284,147 @@ function wireNotifyPanel() {
       const ack = await res.json().catch(() => ({}));
       if (!ack.id) throw new Error("ntfy did not confirm delivery");
 
-      try { localStorage.setItem("doomsday.ntfyTopic", topic); } catch { /* ignore */ }
+      try { localStorage.setItem(LS_TOPIC, topic); } catch { /* ignore */ }
       setNotifyState("test delivered ✓");
       msg.className = "notify-msg ok";
-      msg.textContent = "Sent. Check your device — it should arrive within a few seconds.";
+      msg.textContent = "Sent with your current rules. Check your device — it should arrive within a few seconds.";
     } catch (err) {
       setNotifyState("test failed");
       msg.className = "notify-msg err";
       msg.textContent = `Could not send: ${err.message}`;
     } finally {
-      btn.disabled = false;
-      btn.textContent = "Send test";
+      testBtn.disabled = false;
+      testBtn.textContent = "Send test";
     }
+  });
+
+  // --- threshold stepper ---
+  const threshold = $("#alertThreshold");
+  const clampThreshold = () => {
+    const v = Math.min(50, Math.max(1, Number(threshold.value) || 1));
+    threshold.value = String(v);
+    return v;
+  };
+  threshold.addEventListener("input", () => {
+    syncThresholdText();
+    updateRuleUI();
+  });
+  threshold.addEventListener("change", () => {
+    clampThreshold();
+    updateRuleUI();
+  });
+  $("#thresholdMinus").addEventListener("click", () => {
+    threshold.value = String(Math.max(1, (Number(threshold.value) || 1) - 1));
+    updateRuleUI();
+  });
+  $("#thresholdPlus").addEventListener("click", () => {
+    threshold.value = String(Math.min(50, (Number(threshold.value) || 1) + 1));
+    updateRuleUI();
+  });
+  $$("[data-threshold]").forEach((b) => {
+    b.addEventListener("click", () => {
+      threshold.value = b.dataset.threshold;
+      updateRuleUI();
+    });
+  });
+
+  // --- clear shortcuts ---
+  $("#clearFormats").addEventListener("click", () => {
+    $$("#alertFormats .chip").forEach((b) => b.setAttribute("aria-pressed", "false"));
+    onRuleChange();
+  });
+  $("#clearPriority").addEventListener("click", () => {
+    $$("#priorityDates .chip").forEach((b) => b.setAttribute("aria-pressed", "false"));
+    onRuleChange();
+  });
+
+  // --- publish actions ---
+  $("#saveConfig").addEventListener("click", saveAlertConfig);
+  $("#copyConfig").addEventListener("click", async () => {
+    const ok = await copyText(JSON.stringify(collectAlertConfig(), null, 2) + "\n");
+    const el = $("#configMsg");
+    el.className = ok ? "notify-msg ok" : "notify-msg err";
+    el.textContent = ok
+      ? "JSON copied. Paste it over public/data/alert-config.json on GitHub."
+      : "Could not copy — open Preview JSON and copy it manually.";
+  });
+  $("#downloadConfig").addEventListener("click", () => {
+    const blob = new Blob([JSON.stringify(collectAlertConfig(), null, 2) + "\n"], {
+      type: "application/json",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "alert-config.json";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    const el = $("#configMsg");
+    el.className = "notify-msg ok";
+    el.textContent = "Downloaded alert-config.json.";
+  });
+  $("#discardDraft").addEventListener("click", () => {
+    try { localStorage.removeItem(LS_ALERT); } catch { /* ignore */ }
+    state.alert = { ...DEFAULT_ALERT, ...(state.alertFile ?? {}) };
+    renderAlertSettings();
+    const el = $("#configMsg");
+    el.className = "notify-msg";
+    el.textContent = "Local draft discarded. Showing the published rules.";
   });
 }
 
 function setNotifyState(text) {
-  $("#notifyState").textContent = text;
+  const el = $("#notifyState");
+  if (el) el.textContent = text;
+}
+
+function randomTopic() {
+  const alphabet = "abcdefghjkmnpqrstuvwxyz23456789";
+  const bytes = new Uint8Array(22);
+  crypto.getRandomValues(bytes);
+  let out = "doomsday-seats-";
+  for (const b of bytes) out += alphabet[b % alphabet.length];
+  return out;
+}
+
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand("copy");
+      ta.remove();
+      return ok;
+    } catch {
+      return false;
+    }
+  }
+}
+
+function testMessage(cfg) {
+  const n = cfg.theatres.length;
+  const fmt = cfg.excludeFormats.length
+    ? `Skipping ${cfg.excludeFormats.join(", ")}.`
+    : "All formats alert.";
+  const urgent = cfg.priorityDates.length
+    ? `Urgent on ${cfg.priorityDates.map(dateShort).join(", ")}.`
+    : "No urgent dates.";
+  return [
+    "Test alert — your seat alerts are wired up. 🎬",
+    "",
+    `Watching ${n} theatre${n === 1 ? "" : "s"}.`,
+    `Alert when one showing gains ${cfg.threshold}+ good seat${cfg.threshold === 1 ? "" : "s"} at once.`,
+    fmt,
+    urgent,
+    "",
+    "This is what a real alert will look like. No seats were harmed.",
+  ].join("\n");
 }
 
 // ---------------------------------------------------------------------------
@@ -189,7 +436,7 @@ async function loadAlertConfig() {
   // until the user pastes the JSON back into the repo.
   let local = null;
   try {
-    const raw = localStorage.getItem("doomsday.alertConfig");
+    const raw = localStorage.getItem(LS_ALERT);
     if (raw) local = JSON.parse(raw);
   } catch { /* ignore */ }
 
@@ -199,6 +446,8 @@ async function loadAlertConfig() {
     if (res.ok) file = await res.json();
   } catch { /* fall back to defaults */ }
 
+  state.alertFile = file;
+  state.alertDirty = false;
   state.alert = { ...DEFAULT_ALERT, ...(file ?? {}), ...(local ?? {}) };
   renderAlertSettings();
 }
@@ -224,6 +473,7 @@ function renderAlertSettings() {
       const nowOn = b.getAttribute("aria-pressed") !== "true";
       b.setAttribute("aria-pressed", String(nowOn));
       syncTheatreCount();
+      onRuleChange();
     });
     grid.appendChild(b);
   }
@@ -245,14 +495,15 @@ function renderAlertSettings() {
     b.addEventListener("click", () => {
       const on = b.getAttribute("aria-pressed") !== "true";
       b.setAttribute("aria-pressed", String(on));
+      syncFormatClear();
+      onRuleChange();
     });
     fbox.appendChild(b);
   }
+  syncFormatClear();
 
   // --- threshold ---
   $("#alertThreshold").value = String(cfg.threshold ?? 1);
-  $("#alertThreshold").oninput = syncThresholdText;
-  syncThresholdText();
 
   // --- urgent dates ---
   const pbox = $("#priorityDates");
@@ -273,19 +524,31 @@ function renderAlertSettings() {
     b.addEventListener("click", () => {
       const on = b.getAttribute("aria-pressed") !== "true";
       b.setAttribute("aria-pressed", String(on));
+      onRuleChange();
     });
     pbox.appendChild(b);
   }
 
   // --- quick theatre picks ---
-  $("#selAllTheatres").onclick = () => setTheatrePicks(state.index.theatres.map((t) => t.id));
-  $("#selNoneTheatres").onclick = () => setTheatrePicks([]);
-  $("#selDefaultTheatres").onclick = () => setTheatrePicks(DEFAULT_THEATRES);
+  $("#selAllTheatres").onclick = () => {
+    setTheatrePicks(state.index.theatres.map((t) => t.id));
+    onRuleChange();
+  };
+  $("#selNoneTheatres").onclick = () => {
+    setTheatrePicks([]);
+    onRuleChange();
+  };
+  $("#selDefaultTheatres").onclick = () => {
+    setTheatrePicks(DEFAULT_THEATRES);
+    onRuleChange();
+  };
 
-  // --- save ---
-  $("#saveConfig").onclick = saveAlertConfig;
+  updateRuleUI();
+}
 
-  updateConfigView();
+function syncFormatClear() {
+  const n = $$("#alertFormats .chip[aria-pressed='true']").length;
+  $("#clearFormats").hidden = n === 0;
 }
 
 function setTheatrePicks(ids) {
@@ -303,9 +566,16 @@ function syncTheatreCount() {
 }
 
 function syncThresholdText() {
-  const v = Number($("#alertThreshold").value) || 1;
+  const v = Math.min(50, Math.max(1, Number($("#alertThreshold").value) || 1));
   const el = $("#thresholdText");
   if (el) el.textContent = String(v);
+
+  const hint = $("#thresholdHint");
+  if (hint) {
+    hint.textContent = v === 1
+      ? "Any single new good seat triggers an alert."
+      : `A showing must gain ${v} or more good seats between two refreshes.`;
+  }
 }
 
 function collectAlertConfig() {
@@ -337,36 +607,143 @@ function collectAlertConfig() {
 function saveAlertConfig() {
   const cfg = collectAlertConfig();
   state.alert = cfg;
+  state.alertDirty = false;
 
   try {
-    localStorage.setItem("doomsday.alertConfig", JSON.stringify(cfg));
+    localStorage.setItem(LS_ALERT, JSON.stringify(cfg));
   } catch { /* private mode */ }
 
   $("#alertThreshold").value = String(cfg.threshold);
-  syncThresholdText();
-  updateConfigView();
+  updateRuleUI();
 
   const msg = $("#configMsg");
   msg.className = "notify-msg ok";
   msg.textContent = cfg.theatres.length === 0
-    ? "Saved — but no theatres selected, so nothing will alert."
-    : `Saved. ${cfg.theatres.length} theatre(s), threshold ${cfg.threshold}` +
+    ? "Saved on this device — but no theatres selected, so nothing will alert."
+    : `Saved on this device. ${cfg.theatres.length} theatre(s), threshold ${cfg.threshold}` +
       (cfg.excludeFormats.length ? `, avoiding ${cfg.excludeFormats.length} format(s)` : "") +
-      (cfg.priorityDates.length ? `, urgent on ${cfg.priorityDates.join(", ")}` : "") + ".";
+      (cfg.priorityDates.length ? `, urgent on ${cfg.priorityDates.join(", ")}` : "") +
+      ". Copy or download the JSON to publish it.";
+}
+
+function onRuleChange() {
+  state.alertDirty = true;
+  const msg = $("#configMsg");
+  if (msg) {
+    msg.className = "notify-msg";
+    msg.textContent = "Unsaved changes — save, copy, or download when ready.";
+  }
+  updateRuleUI();
+}
+
+function updateRuleUI() {
+  syncThresholdText();
+  renderRuleSummary();
+  updateConfigView();
+  renderAlertPreview();
+  updateDraftState();
+}
+
+function renderRuleSummary() {
+  const box = $("#ruleSummary");
+  if (!box) return;
+
+  const cfg = collectAlertConfig();
+  const n = cfg.theatres.length;
+  const urgent = cfg.priorityDates ?? [];
+
+  box.innerHTML = `
+    <div class="nsum-line"><span class="nsum-k">Theatres</span><span class="nsum-v">${
+      n ? `${n} selected` : '<em>none — no alerts will send</em>'
+    }</span></div>
+    <div class="nsum-line"><span class="nsum-k">Trigger</span><span class="nsum-v">${
+      cfg.threshold
+    }+ good seat${cfg.threshold === 1 ? "" : "s"} opening at once</span></div>
+    <div class="nsum-line"><span class="nsum-k">Formats</span><span class="nsum-v">${
+      cfg.excludeFormats.length
+        ? `never ${esc(cfg.excludeFormats.join(", "))}`
+        : "all formats alert"
+    }</span></div>
+    <div class="nsum-line"><span class="nsum-k">Urgent</span><span class="nsum-v">${
+      urgent.length ? esc(urgent.map(dateShort).join(", ")) : "none"
+    }</span></div>`;
+}
+
+function renderAlertPreview() {
+  const box = $("#alertPreview");
+  if (!box) return;
+
+  const cfg = collectAlertConfig();
+  const names = cfg.theatres.map(theatreName).map(shortName);
+  const shown = names.slice(0, 2).join(" / ");
+  const extra = names.length > 2 ? ` +${names.length - 2} more` : "";
+  const urgent = cfg.priorityDates ?? [];
+
+  box.innerHTML = `
+    <div class="preview-card">
+      <div class="preview-top"><span class="preview-app">ntfy</span><span>now</span></div>
+      <div class="preview-title">🎬 Doomsday seats</div>
+      <div class="preview-body">${
+        names.length
+          ? `<b>${cfg.threshold}+ good seat${cfg.threshold === 1 ? "" : "s"}</b> just opened at ${esc(shown)}${esc(extra)}.`
+          : "<b>No theatres selected.</b> This alert would never send."
+      }</div>
+      <div class="preview-meta">${
+        urgent.length ? `Urgent · ${esc(urgent.map(dateShort).join(", "))}` : "Normal priority"
+      }${
+        cfg.excludeFormats.length
+          ? ` · skipping ${esc(cfg.excludeFormats.join(", "))}`
+          : ""
+      }</div>
+    </div>`;
 }
 
 function updateConfigView() {
   const cfg = collectAlertConfig();
   const view = $("#cfgView");
-  if (view) view.value = JSON.stringify(cfg, null, 2);
+  if (view) view.textContent = JSON.stringify(cfg, null, 2);
 
+  const differs = configDiffersFromFile();
   const badge = $("#cfgBadge");
   if (badge) {
-    const urg = (cfg.priorityDates ?? []).length;
-    badge.textContent = `${cfg.theatres.length} theatres · threshold ${cfg.threshold}` +
-      (cfg.excludeFormats.length ? ` · avoiding ${cfg.excludeFormats.length}` : "") +
-      (urg ? ` · urgent on ${urg} date${urg > 1 ? "s" : ""}` : "");
+    badge.textContent = differs
+      ? "local draft"
+      : state.alertFile
+        ? "published file"
+        : "not published";
   }
+
+  const note = $("#draftNote");
+  if (note) note.hidden = !differs;
+}
+
+function updateDraftState() {
+  const differs = configDiffersFromFile();
+  setNotifyState(
+    differs ? "local draft" : state.alertFile ? "published rules" : "not configured",
+  );
+}
+
+function configSignature(cfg) {
+  return JSON.stringify({
+    enabled: cfg.enabled !== false,
+    theatres: [...(cfg.theatres ?? [])].map(Number).sort((a, b) => a - b),
+    excludeFormats: [...(cfg.excludeFormats ?? [])].map((f) => String(f).toLowerCase()).sort(),
+    threshold: Number(cfg.threshold ?? 1),
+    priorityDates: [...(cfg.priorityDates ?? [])].sort(),
+    dates: cfg.dates ?? DEFAULT_ALERT.dates,
+    siteUrl: cfg.siteUrl ?? "",
+  });
+}
+
+function configDiffersFromFile() {
+  const base = { ...DEFAULT_ALERT, ...(state.alertFile ?? {}) };
+  return configSignature(collectAlertConfig()) !== configSignature(base);
+}
+
+function theatreName(id) {
+  const t = state.index.theatres.find((x) => Number(x.id) === Number(id));
+  return t ? t.name : String(id);
 }
 
 // "Cineplex Cinemas Yonge-Dundas and VIP" -> "Yonge-Dundas"
@@ -526,6 +903,7 @@ function renderSortChips() {
       state.sort = f.id;
       $$(".chip", box).forEach((c) => c.setAttribute("aria-pressed", "false"));
       b.setAttribute("aria-pressed", "true");
+      updateFilterCount();
       render();
     });
     box.appendChild(b);
@@ -551,6 +929,7 @@ function renderHideChips() {
       saveHidden();
       b.setAttribute("aria-pressed", String(state.hidden.has(key)));
       syncClearButton();
+      updateFilterCount();
       render();
     });
     box.appendChild(b);
@@ -899,11 +1278,17 @@ const TRACKER_RANGES = [
   { id: "all", label: "All", days: null },
 ];
 
+const TRACKER_SCALES = [
+  { id: "auto", label: "Auto" },
+  { id: "zero", label: "From 0" },
+];
+
 const tracker = {
   history: null,
   tape: null,
   view: "dates",
   range: "all",
+  scale: "auto",
   markers: true,
   hidden: new Set(),
 };
@@ -918,7 +1303,7 @@ async function initTracker() {
     body.hidden = !open;
     toggle.setAttribute("aria-expanded", String(open));
     toggle.classList.toggle("open", open);
-    if (open && tracker.tape) drawChart();
+    if (open && tracker.tape) requestAnimationFrame(drawChart);
   });
 
   $("#trackerMarkers").addEventListener("change", (e) => {
@@ -927,6 +1312,16 @@ async function initTracker() {
   });
 
   renderTrackerChips();
+
+  // The chart is drawn in real CSS pixels, so it must be redrawn when the
+  // viewport (or the sidebar width) changes.
+  let resizeTimer;
+  window.addEventListener("resize", () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => {
+      if (!body.hidden && tracker.tape) drawChart();
+    }, 140);
+  });
 
   try {
     const res = await fetch("data/history.json", { cache: "no-store" });
@@ -947,7 +1342,7 @@ async function initTracker() {
   }
 
   tracker.tape = buildTape(tracker.history);
-  renderSpark();
+  renderSummary();
   updateTrackerState();
   drawChart();
 }
@@ -1052,9 +1447,14 @@ function chartSeries() {
 
 function drawChart() {
   const svg = $("#chart");
+  const flow = $("#chartFlow");
   const emptyEl = $("#chartEmpty");
   const tip = $("#chartTip");
-  if (!svg || !tracker.tape) return;
+  if (!svg || !flow || !tracker.tape) return;
+
+  renderSummary();
+  renderKpis();
+  renderChartGrid();
 
   const everything = chartSeries();
   const shown = everything.filter((s) => !tracker.hidden.has(s.key));
@@ -1063,68 +1463,82 @@ function drawChart() {
 
   if (everything.length === 0 || shown.length === 0 || n < 2) {
     svg.innerHTML = "";
+    flow.innerHTML = "";
     svg.removeAttribute("viewBox");
+    flow.removeAttribute("viewBox");
     svg.style.display = "none";
+    flow.style.display = "none";
     tip.hidden = true;
     emptyEl.hidden = false;
     emptyEl.textContent =
       everything.length === 0
         ? "Star a showing (☆) in the list below to plot it here."
         : shown.length === 0
-          ? "All series are hidden — click a legend entry to bring one back."
+          ? "All series are hidden — tap a date or theatre card to bring one back."
           : "Not enough samples yet — the chart appears after the next refresh.";
     renderLegend(everything);
     return;
   }
 
   svg.style.display = "";
+  flow.style.display = "";
   emptyEl.hidden = true;
   tip.hidden = true;
 
-  const t = tracker.tape.t;
-  const W = 1000;
-  const H = 340;
-  const P = { l: 46, r: 16, t: 14, b: 30 };
+  const wrap = $("#chartWrap");
+  const W = Math.max(300, Math.round(wrap.clientWidth || 720));
+  const compact = W < 560;
+  const H = compact ? 220 : 280;
+  const P = { l: compact ? 38 : 46, r: 12, t: 12, b: 8 };
   const innerW = W - P.l - P.r;
   const innerH = H - P.t - P.b;
 
+  const t = tracker.tape.t;
   const t0 = Date.parse(t[start]);
   const t1 = Date.parse(t[end - 1]);
   const span = Math.max(1, t1 - t0);
 
   const visible = shown.map((s) => ({ ...s, values: s.values.slice(start, end) }));
 
-  let maxV = 1;
-  for (const s of visible) for (const v of s.values) if (v > maxV) maxV = v;
-  const yMax = maxV * 1.12;
+  let maxV = 0;
+  let minV = Infinity;
+  for (const s of visible) {
+    for (const v of s.values) {
+      if (v > maxV) maxV = v;
+      if (v < minV) minV = v;
+    }
+  }
+  if (!Number.isFinite(minV)) minV = 0;
+
+  let yMin;
+  let yMax;
+  if (tracker.scale === "zero") {
+    yMin = 0;
+    yMax = Math.max(1, maxV) * 1.1;
+  } else {
+    const pad = Math.max(1, (maxV - minV) * 0.12);
+    yMin = Math.max(0, minV - pad);
+    yMax = Math.max(yMin + 1, maxV + pad);
+  }
 
   const X = (ms) => P.l + ((ms - t0) / span) * innerW;
-  const Y = (v) => P.t + (1 - v / yMax) * innerH;
+  const Y = (v) => P.t + (1 - (v - yMin) / (yMax - yMin)) * innerH;
 
   const parts = [];
 
   // horizontal grid + y labels
   for (let i = 0; i <= 4; i++) {
-    const v = (yMax / 4) * i;
+    const v = yMin + ((yMax - yMin) / 4) * i;
     const y = Y(v);
     parts.push(
       `<line class="grid" x1="${P.l}" y1="${y.toFixed(1)}" x2="${W - P.r}" y2="${y.toFixed(1)}"/>`,
-      `<text class="axis" x="${P.l - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end">${fmtNum(Math.round(v))}</text>`,
-    );
-  }
-
-  // x labels
-  for (let i = 0; i < 5; i++) {
-    const ms = t0 + (span * i) / 4;
-    const anchor = i === 0 ? "start" : i === 4 ? "end" : "middle";
-    parts.push(
-      `<text class="axis" x="${X(ms).toFixed(1)}" y="${H - 8}" text-anchor="${anchor}">${fmtAxisTime(ms, span)}</text>`,
+      `<text class="axis" x="${P.l - 6}" y="${(y + 4).toFixed(1)}" text-anchor="end">${fmtNum(Math.round(v))}</text>`,
     );
   }
 
   // Lines are decimated for rendering when there are thousands of points;
   // the hover maths still uses the full resolution.
-  const step = Math.max(1, Math.ceil(n / 900));
+  const step = Math.max(1, Math.ceil(n / Math.max(120, innerW)));
   const markerPts = [];
 
   for (const s of visible) {
@@ -1164,8 +1578,8 @@ function drawChart() {
 
   // Cap markers so the chart stays readable on busy days.
   const markers =
-    markerPts.length > 140
-      ? [...markerPts].sort((a, b) => Math.abs(b.d) - Math.abs(a.d)).slice(0, 140)
+    markerPts.length > 120
+      ? [...markerPts].sort((a, b) => Math.abs(b.d) - Math.abs(a.d)).slice(0, 120)
       : markerPts;
 
   for (const m of markers) {
@@ -1188,21 +1602,23 @@ function drawChart() {
   svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
   svg.innerHTML = parts.join("");
 
-  // --- hover ---
+  const bucketNets = netBuckets(visible, start, end, t);
+  drawFlowChart(bucketNets, W, t0, span, P, compact);
+
+  // --- hover / touch ---
   const rect = $("#hoverRect");
   const cross = $("#cross");
-  const wrap = $("#chartWrap");
 
   const hideTip = () => {
     tip.hidden = true;
     cross.setAttribute("visibility", "hidden");
   };
 
-  rect.addEventListener("mouseleave", hideTip);
-  rect.addEventListener("mousemove", (ev) => {
+  let hideTimer;
+  const showTip = (clientX, clientY) => {
     const box = svg.getBoundingClientRect();
     if (box.width === 0) return;
-    const px = ((ev.clientX - box.left) / box.width) * W;
+    const px = ((clientX - box.left) / box.width) * W;
     if (px < P.l || px > W - P.r) {
       hideTip();
       return;
@@ -1243,20 +1659,332 @@ function drawChart() {
       })
       .join("");
 
+    const bucket = Math.floor(Date.parse(t[idx]) / 1800000);
+    const net = bucketNets.get(bucket) ?? 0;
+
     tip.innerHTML =
       `<div class="tip-time">${fmtTipTime(Date.parse(t[idx]))}</div>` +
-      `<div class="tip-list">${rows}</div>`;
+      `<div class="tip-list">${rows}</div>` +
+      `<div class="tip-total"><span>30-min net</span>` +
+      `<b class="${net > 0 ? "up" : net < 0 ? "down" : ""}">${net > 0 ? "+" : ""}${net}</b></div>`;
     tip.hidden = false;
 
     const wrapBox = wrap.getBoundingClientRect();
-    let left = ev.clientX - wrapBox.left + 16;
-    if (left + 230 > wrapBox.width) left = ev.clientX - wrapBox.left - 246;
+    const tipW = Math.min(260, Math.max(180, wrapBox.width - 8));
+    let left = clientX - wrapBox.left + 16;
+    if (left + tipW > wrapBox.width) left = clientX - wrapBox.left - tipW - 16;
     tip.style.left = `${Math.max(4, left)}px`;
-    tip.style.top = `${Math.max(4, ev.clientY - wrapBox.top - 12)}px`;
+    tip.style.top = `${Math.max(4, clientY - wrapBox.top - 12)}px`;
+  };
+
+  rect.addEventListener("pointerdown", (ev) => {
+    clearTimeout(hideTimer);
+    showTip(ev.clientX, ev.clientY);
   });
+  rect.addEventListener("pointermove", (ev) => {
+    if (ev.pointerType === "mouse" || ev.buttons) showTip(ev.clientX, ev.clientY);
+  });
+  rect.addEventListener("pointerup", (ev) => {
+    if (ev.pointerType !== "mouse") hideTimer = setTimeout(hideTip, 2800);
+  });
+  rect.addEventListener("pointerleave", (ev) => {
+    if (ev.pointerType === "mouse") hideTip();
+  });
+  rect.addEventListener("pointercancel", hideTip);
 
   renderLegend(everything);
   updateTrackerState();
+}
+
+// Sum of visible-series changes per 30-minute bucket, keyed by bucket start.
+function netBuckets(visible, start, end, t) {
+  const map = new Map();
+  if (visible.length === 0) return map;
+
+  for (let i = start + 1; i < end; i++) {
+    const key = Math.floor(Date.parse(t[i]) / 1800000);
+    let diff = 0;
+    for (const s of visible) {
+      diff += (s.values[i - start] ?? 0) - (s.values[i - start - 1] ?? 0);
+    }
+    map.set(key, (map.get(key) ?? 0) + diff);
+  }
+  return map;
+}
+
+function drawFlowChart(bucketNets, W, t0, span, P, compact) {
+  const flow = $("#chartFlow");
+  if (!flow) return;
+
+  const H = compact ? 64 : 72;
+  const top = 6;
+  const axisH = 15;
+  const zero = top + (H - top - axisH) / 2;
+  const half = (H - top - axisH) / 2;
+  const innerW = W - P.l - P.r;
+
+  let maxAbs = 1;
+  for (const v of bucketNets.values()) maxAbs = Math.max(maxAbs, Math.abs(v));
+
+  const barW = Math.max(1, (1800000 / span) * innerW - 1);
+  const parts = [
+    `<line class="flow-zero" x1="${P.l}" y1="${zero.toFixed(1)}" x2="${W - P.r}" y2="${zero.toFixed(1)}"/>`,
+    `<text class="axis flow-label" x="${W - P.r}" y="${top + 8}" text-anchor="end">30-min net</text>`,
+  ];
+
+  for (const [key, v] of bucketNets) {
+    if (!v) continue;
+    const x = P.l + ((key * 1800000 - t0) / span) * innerW;
+    if (x + barW < P.l || x > W - P.r) continue;
+    const h = Math.max(1, (Math.abs(v) / maxAbs) * half);
+    const y = v > 0 ? zero - h : zero;
+    parts.push(
+      `<rect class="flow-bar ${v > 0 ? "up" : "down"}" x="${x.toFixed(1)}" y="${y.toFixed(1)}" ` +
+        `width="${barW.toFixed(1)}" height="${h.toFixed(1)}" rx="1">` +
+        `<title>${v > 0 ? "+" : ""}${v} seats</title></rect>`,
+    );
+  }
+
+  // x labels live on the flow strip so the stock chart stays clean.
+  const count = compact ? 3 : 5;
+  for (let i = 0; i < count; i++) {
+    const ms = t0 + (span * i) / (count - 1);
+    const x = P.l + (i / (count - 1)) * innerW;
+    const anchor = i === 0 ? "start" : i === count - 1 ? "end" : "middle";
+    parts.push(
+      `<text class="axis" x="${x.toFixed(1)}" y="${H - 3}" text-anchor="${anchor}">${fmtAxisTime(ms, span)}</text>`,
+    );
+  }
+
+  flow.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  flow.innerHTML = parts.join("");
+}
+
+function totalSeries() {
+  const tape = tracker.tape;
+  if (!tape) return [];
+  return tape.t.map((_, i) => {
+    let sum = 0;
+    for (const iso in tape.dates) sum += tape.dates[iso][i] ?? 0;
+    return sum;
+  });
+}
+
+function deltaOver(values, t, hours) {
+  if (values.length < 2) return 0;
+  const cutoff = Date.parse(t[t.length - 1]) - hours * 3600000;
+  let idx = 0;
+  for (let i = t.length - 1; i >= 0; i--) {
+    if (Date.parse(t[i]) <= cutoff) {
+      idx = i;
+      break;
+    }
+  }
+  return values[values.length - 1] - values[idx];
+}
+
+function renderSummary() {
+  const tape = tracker.tape;
+  if (!tape) return;
+
+  const totals = totalSeries();
+  const now = totals[totals.length - 1] ?? 0;
+  const d = deltaOver(totals, tape.t, 24);
+
+  const totalEl = $("#trackerTotal");
+  if (totalEl) totalEl.textContent = fmtNum(now);
+
+  const deltaEl = $("#trackerDelta");
+  if (deltaEl) {
+    deltaEl.textContent = d === 0 ? "no change · 24 h" : `${d > 0 ? "+" : ""}${d} · 24 h`;
+    deltaEl.className = "tracker-delta " + (d > 0 ? "up" : d < 0 ? "down" : "");
+  }
+
+  renderHeaderSpark(totals);
+}
+
+// Dense 30-minute net-change strip in the collapsed header: green bars are
+// seats opened, red bars are seats taken.
+function renderHeaderSpark(totals) {
+  const svg = $("#trackerSpark");
+  const tape = tracker.tape;
+  if (!svg || !tape || totals.length < 2) return;
+
+  const t = tape.t;
+  const buckets = new Map();
+  for (let i = 1; i < totals.length; i++) {
+    const key = Math.floor(Date.parse(t[i]) / 1800000);
+    buckets.set(key, (buckets.get(key) ?? 0) + (totals[i] - totals[i - 1]));
+  }
+  const vals = [...buckets.values()].slice(-96);
+  if (vals.length === 0) return;
+
+  const W = 88;
+  const H = 24;
+  const zero = H / 2;
+  const maxAbs = Math.max(1, ...vals.map((v) => Math.abs(v)));
+  const bw = Math.max(0.7, W / vals.length - 0.6);
+  const parts = [
+    `<line x1="0" y1="${zero}" x2="${W}" y2="${zero}" stroke="var(--line)" stroke-width="1"/>`,
+  ];
+
+  vals.forEach((v, i) => {
+    const x = (i / vals.length) * W;
+    // Square-root scaling keeps small half-hour moves visible next to the
+    // occasional big burst of openings.
+    const h = Math.max(0.7, Math.sqrt(Math.abs(v) / maxAbs) * (H / 2 - 1));
+    const y = v >= 0 ? zero - h : zero;
+    parts.push(
+      `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${bw.toFixed(1)}" ` +
+        `height="${h.toFixed(1)}" fill="${v >= 0 ? "var(--good)" : "#f87171"}" opacity=".82"/>`,
+    );
+  });
+
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  svg.innerHTML = parts.join("");
+}
+
+function renderKpis() {
+  const box = $("#trackerKpis");
+  const tape = tracker.tape;
+  if (!box || !tape) return;
+
+  const totals = totalSeries();
+  const now = totals[totals.length - 1] ?? 0;
+  const d24 = deltaOver(totals, tape.t, 24);
+  const lastMs = Date.parse(tape.t[tape.t.length - 1]);
+  const cutoff = lastMs - 86400000;
+
+  let opened = 0;
+  let taken = 0;
+  for (let i = 1; i < totals.length; i++) {
+    if (Date.parse(tape.t[i]) < cutoff) continue;
+    const diff = totals[i] - totals[i - 1];
+    if (diff > 0) opened += diff;
+    else taken -= diff;
+  }
+
+  const peak = totals.length ? Math.max(...totals) : 0;
+
+  const cards = [
+    { k: "Good seats now", v: fmtNum(now), cls: "good" },
+    { k: "24 h net", v: `${d24 > 0 ? "+" : ""}${d24}`, cls: d24 > 0 ? "up" : d24 < 0 ? "down" : "" },
+    { k: "Opened · 24 h", v: `+${opened}`, cls: "up" },
+    { k: "Taken · 24 h", v: `−${taken}`, cls: "down" },
+    { k: "Peak", v: fmtNum(peak), cls: "" },
+  ];
+
+  box.innerHTML = cards
+    .map(
+      (c) =>
+        `<div class="kpi ${c.cls}"><span class="kpi-v">${c.v}</span><span class="kpi-k">${c.k}</span></div>`,
+    )
+    .join("");
+}
+
+function renderChartGrid() {
+  const grid = $("#chartGrid");
+  const tape = tracker.tape;
+  if (!grid || !tape) return;
+
+  const dateCards = state.index.dates
+    .map((iso, i) => {
+      const values = tape.dates[iso] ?? [];
+      const now = values[values.length - 1] ?? 0;
+      const d = deltaOver(values, tape.t, 24);
+      const off = tracker.hidden.has(iso);
+      return (
+        `<button type="button" class="mini-card ${off ? "off" : ""}" data-key="${esc(iso)}" ` +
+        `aria-pressed="${!off}" title="Show or hide ${esc(dateShort(iso))}">` +
+        `<span class="mini-head"><span class="mini-label">${dateShort(iso)}</span>` +
+        `<span class="mini-val">${fmtNum(now)}</span></span>` +
+        miniSpark(values, DATE_COLORS[i % DATE_COLORS.length]) +
+        `<span class="mini-foot ${d > 0 ? "up" : d < 0 ? "down" : ""}">${
+          d === 0 ? "flat · 24 h" : `${d > 0 ? "+" : ""}${d} · 24 h`
+        }</span></button>`
+      );
+    })
+    .join("");
+
+  const ranked = state.index.theatres
+    .map((th) => {
+      const values = tape.theatres[th.id] ?? [];
+      return {
+        id: String(th.id),
+        name: shortName(th.name),
+        now: values[values.length - 1] ?? 0,
+        d: deltaOver(values, tape.t, 24),
+      };
+    })
+    .sort((a, b) => b.now - a.now || a.name.localeCompare(b.name));
+
+  const max = Math.max(1, ...ranked.map((r) => r.now));
+  const rankRows = ranked
+    .map((r, i) => {
+      const off = tracker.hidden.has(r.id);
+      const pct = Math.max(2, (r.now / max) * 100);
+      return (
+        `<button type="button" class="rank-row ${off ? "off" : ""}" data-key="${esc(r.id)}" ` +
+        `aria-pressed="${!off}" title="Show or hide ${esc(r.name)}">` +
+        `<span class="rank-n">${i + 1}</span>` +
+        `<span class="rank-name">${esc(r.name)}</span>` +
+        `<span class="rank-bar"><i style="width:${pct.toFixed(1)}%"></i></span>` +
+        `<span class="rank-val">${fmtNum(r.now)}</span>` +
+        `<span class="rank-d ${r.d > 0 ? "up" : r.d < 0 ? "down" : ""}">${
+          r.d === 0 ? "—" : `${r.d > 0 ? "+" : ""}${r.d}`
+        }</span></button>`
+      );
+    })
+    .join("");
+
+  grid.innerHTML =
+    `<div class="grid-block">` +
+    `<div class="grid-title">By date <span>tap to show / hide</span></div>` +
+    `<div class="mini-grid">${dateCards}</div></div>` +
+    `<div class="grid-block">` +
+    `<div class="grid-title">Theatres ranked <span>good seats now</span></div>` +
+    `<div class="rank-list">${rankRows}</div></div>`;
+
+  $$("[data-key]", grid).forEach((b) => {
+    b.addEventListener("click", () => {
+      const key = b.dataset.key;
+      if (tracker.hidden.has(key)) tracker.hidden.delete(key);
+      else tracker.hidden.add(key);
+      drawChart();
+    });
+  });
+}
+
+function miniSpark(values, color) {
+  const W = 160;
+  const H = 36;
+  const pad = 3;
+  const vals = values.length ? values : [0];
+
+  let min = Math.min(...vals);
+  let max = Math.max(...vals);
+  if (max === min) {
+    min -= 1;
+    max += 1;
+  }
+
+  const stride = Math.max(1, Math.ceil(vals.length / 80));
+  const pts = [];
+  for (let i = 0; i < vals.length; i += stride) {
+    const x = pad + (i / Math.max(1, vals.length - 1)) * (W - pad * 2);
+    const y = H - pad - ((vals[i] - min) / (max - min)) * (H - pad * 2);
+    pts.push(`${x.toFixed(1)},${y.toFixed(1)}`);
+  }
+  const lastX = W - pad;
+  const lastY = H - pad - ((vals[vals.length - 1] - min) / (max - min)) * (H - pad * 2);
+  pts.push(`${lastX.toFixed(1)},${lastY.toFixed(1)}`);
+
+  return (
+    `<svg class="mini-spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true">` +
+    `<polyline points="${pts.join(" ")}" fill="none" stroke="${color}" stroke-width="2" ` +
+    `vector-effect="non-scaling-stroke" stroke-linejoin="round" stroke-linecap="round"/>` +
+    `<circle cx="${lastX.toFixed(1)}" cy="${lastY.toFixed(1)}" r="2.6" fill="${color}"/></svg>`
+  );
 }
 
 function visibleRange() {
@@ -1278,6 +2006,10 @@ function renderTrackerChips() {
   });
   buildChips($("#trackerRange"), TRACKER_RANGES, () => tracker.range, (id) => {
     tracker.range = id;
+    drawChart();
+  });
+  buildChips($("#trackerScale"), TRACKER_SCALES, () => tracker.scale, (id) => {
+    tracker.scale = id;
     drawChart();
   });
 }
@@ -1328,46 +2060,6 @@ function renderLegend(series) {
       drawChart();
     });
   });
-}
-
-function renderSpark() {
-  const svg = $("#trackerSpark svg");
-  const tape = tracker.tape;
-  if (!svg || !tape?.t?.length) return;
-
-  const totals = tape.t.map((_, i) => {
-    let sum = 0;
-    for (const iso in tape.dates) sum += tape.dates[iso][i] ?? 0;
-    return sum;
-  });
-
-  const W = 120;
-  const H = 26;
-  const pad = 2;
-  let max = Math.max(1, ...totals);
-  let min = Math.min(...totals);
-  if (max === min) {
-    // Flat so far — draw it down the middle rather than pinned to the floor.
-    max = min + 1;
-    min = min - 1;
-  }
-
-  const stride = Math.max(1, Math.ceil(totals.length / 120));
-  const pts = [];
-  for (let i = 0; i < totals.length; i += stride) {
-    const x = pad + (i / Math.max(1, totals.length - 1)) * (W - pad * 2);
-    const y = H - pad - ((totals[i] - min) / (max - min)) * (H - pad * 2);
-    pts.push(`${x.toFixed(1)},${y.toFixed(1)}`);
-  }
-  // Always include the final point so the line ends at "now".
-  const lastX = W - pad;
-  const lastY = H - pad - ((totals[totals.length - 1] - min) / (max - min)) * (H - pad * 2);
-  pts.push(`${lastX.toFixed(1)},${lastY.toFixed(1)}`);
-
-  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
-  svg.innerHTML =
-    `<polyline points="${pts.join(" ")}" fill="none" stroke="var(--good)" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/>` +
-    `<circle cx="${lastX.toFixed(1)}" cy="${lastY.toFixed(1)}" r="2.2" fill="var(--good)"/>`;
 }
 
 function updateTrackerState() {
@@ -1579,16 +2271,74 @@ function renderLedger() {
     return;
   }
 
-  const shown = rows.slice(0, LEDGER_MAX_ROWS);
+  // Group the events by showing. Each batch is one screening, so the
+  // theatre name never has to be repeated or truncated in every row.
+  const bySession = new Map();
+  for (const e of rows) {
+    if (!bySession.has(e.sessionId)) bySession.set(e.sessionId, []);
+    bySession.get(e.sessionId).push(e);
+  }
+
+  const groups = [...bySession.entries()]
+    .map(([sessionId, entries]) => {
+      const open = entries.filter((e) => e.c == null).length;
+      const claimed = entries.length - open;
+      const latest = Math.max(...entries.map((e) => e.c ?? e.t));
+      entries.sort((a, b) => (b.c ?? b.t) - (a.c ?? a.t));
+      return {
+        sessionId,
+        session: ledger.meta.get(sessionId),
+        entries,
+        open,
+        claimed,
+        latest,
+      };
+    })
+    .sort((a, b) => b.latest - a.latest);
+
+  let remaining = LEDGER_MAX_ROWS;
+  let shownCount = 0;
+  const html = [];
+
+  for (const g of groups) {
+    if (remaining <= 0) break;
+    const take = g.entries.slice(0, remaining);
+    remaining -= take.length;
+    shownCount += take.length;
+
+    const s = g.session;
+    const when = s ? `${dateShort(s.date)} · ${fmtTime(s.start)}` : "showing no longer listed";
+    const where = s
+      ? `${shortName(s.theatreName)} · ${s.auditorium}`
+      : `#${g.sessionId}`;
+    const fmt = s ? primaryFormat(s) : "";
+    const fmtBadge =
+      fmt && fmt !== "zzz"
+        ? `<span class="lg-fmt" title="${esc((s.experienceTypes ?? []).join(", "))}">${esc(fmt)}</span>`
+        : "";
+
+    html.push(
+      `<section class="ledger-group">` +
+        `<button type="button" class="lg-head" data-jump="${esc(g.sessionId)}" title="Jump to this showing">` +
+        `<span class="lg-when">${esc(when)}</span>` +
+        `<span class="lg-where">${esc(where)}${fmtBadge}</span>` +
+        `<span class="lg-stats"><b>${g.entries.length}</b> seat${g.entries.length === 1 ? "" : "s"} · ` +
+        `<span class="open">${g.open} open</span> · ${g.claimed} claimed</span>` +
+        `</button>` +
+        `<div class="lg-rows">${take.map(ledgerRowHtml).join("")}</div>` +
+        `</section>`,
+    );
+  }
+
+  list.innerHTML = html.join("");
 
   const noteBits = [];
   if (ledger.day !== "all" || ledger.format !== "all") {
-    noteBits.push(`${rows.length} of ${ledger.entries.length}`);
+    noteBits.push(`${rows.length} of ${ledger.entries.length} seats`);
   }
-  if (rows.length > shown.length) noteBits.push(`showing the newest ${shown.length}`);
+  noteBits.push(`${groups.length} showing${groups.length === 1 ? "" : "s"}`);
+  if (rows.length > shownCount) noteBits.push(`newest ${shownCount} seats`);
   note.textContent = noteBits.join(" · ");
-
-  list.innerHTML = shown.map(ledgerRowHtml).join("");
 
   $$("[data-jump]", list).forEach((el) =>
     el.addEventListener("click", () => jumpToSession(el.dataset.jump)),
@@ -1596,22 +2346,6 @@ function renderLedger() {
 }
 
 function ledgerRowHtml(e) {
-  const s = ledger.meta.get(e.sessionId);
-  const where = s
-    ? `${dateShort(s.date)} · ${fmtTime(s.start)} · ${shortName(s.theatreName)}`
-    : `showing ${e.sessionId} (no longer listed)`;
-
-  const fmt =
-    ledger.format !== "all" && (s?.experienceTypes ?? []).includes(ledger.format)
-      ? ledger.format
-      : s
-        ? primaryFormat(s)
-        : "";
-  const fmtBadge =
-    fmt && fmt !== "zzz"
-      ? `<span class="ev-fmt" title="${esc((s.experienceTypes ?? []).join(", "))}">${esc(fmt)}</span>`
-      : `<span class="ev-fmt empty" aria-hidden="true"></span>`;
-
   const status =
     e.c == null
       ? `<span class="ev-status open">available ${durationText(Date.now() - e.t)}</span>`
@@ -1620,8 +2354,6 @@ function ledgerRowHtml(e) {
   return (
     `<button type="button" class="ev-row" data-jump="${esc(e.sessionId)}">` +
     `<span class="ev-seat">${esc(e.label)}</span>` +
-    fmtBadge +
-    `<span class="ev-where">${esc(where)}</span>` +
     `<span class="ev-when">appeared ${fmtDayTime(e.t)}</span>` +
     status +
     `</button>`
