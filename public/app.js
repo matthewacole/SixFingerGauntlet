@@ -13,11 +13,9 @@ const state = {
   alert: null, // alert-config.json — shared with the alert job
   alertFile: null, // the rules as committed to the repo
   alertDirty: false, // unsaved edits in this panel
-  watch: new Set(), // session ids starred for the fluctuation chart
 };
 
 const LS_HIDDEN = "doomsday.hiddenFormats";
-const LS_WATCH = "doomsday.watch";
 
 // Fallback if alert-config.json can't be loaded.
 const DEFAULT_ALERT = {
@@ -70,7 +68,6 @@ async function boot() {
   if (!state.index.dates.includes(state.date)) state.date = state.index.dates[0];
 
   loadHidden();
-  loadWatch();
 
   renderStamp();
   renderDateStrip();
@@ -79,8 +76,7 @@ async function boot() {
   wireFilterSheet();
   render();
   wireNotifyPanel();
-  initTracker();
-  initLedger();
+  ledger.ready = initLedger();
   await loadAlertConfig();
 
   $("#hideEmpty").addEventListener("change", (e) => {
@@ -780,44 +776,6 @@ function saveHidden() {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Watch list (starred showings, shown on the fluctuation chart)
-// ---------------------------------------------------------------------------
-
-function loadWatch() {
-  try {
-    const raw = localStorage.getItem(LS_WATCH);
-    if (raw) state.watch = new Set(JSON.parse(raw).map(String));
-  } catch {
-    state.watch = new Set();
-  }
-}
-
-function saveWatch() {
-  try {
-    localStorage.setItem(LS_WATCH, JSON.stringify([...state.watch]));
-  } catch {
-    /* private mode — watch list just won't persist */
-  }
-}
-
-function toggleWatch(id) {
-  id = String(id);
-  if (state.watch.has(id)) state.watch.delete(id);
-  else state.watch.add(id);
-  saveWatch();
-
-  const on = state.watch.has(id);
-  $$("[data-watch]").forEach((b) => {
-    if (b.dataset.watch !== id) return;
-    b.classList.toggle("on", on);
-    b.setAttribute("aria-pressed", String(on));
-    b.textContent = on ? "★" : "☆";
-  });
-
-  if (tracker.view === "showings" && tracker.tape) drawChart();
-}
-
 // Every format that actually occurs in the loaded data, in display order.
 function availableFormats() {
   const seen = new Set();
@@ -1068,11 +1026,6 @@ function render() {
     b.addEventListener("click", () => openMap(b.dataset.map)),
   );
 
-  // Wire up watch (star) buttons.
-  $$("[data-watch]").forEach((b) =>
-    b.addEventListener("click", () => toggleWatch(b.dataset.watch)),
-  );
-
   if (anySoldOut) {
     showBanner("Every showing on this date is sold out. Try another date.");
   } else {
@@ -1110,12 +1063,6 @@ function rowHtml(x) {
     ? `<button class="btn" data-map="${esc(x.id)}">Seat map</button>`
     : `<button class="btn" aria-disabled="true" title="Seat map unavailable">Seat map</button>`;
 
-  const watched = state.watch.has(String(x.id));
-  const watchBtn =
-    `<button class="btn watch ${watched ? "on" : ""}" data-watch="${esc(x.id)}" ` +
-    `aria-pressed="${watched}" title="Track this showing on the chart">` +
-    `${watched ? "★" : "☆"}</button>`;
-
   return `
     <div class="row" data-session="${esc(x.id)}">
       <div class="time">${fmtTime(x.start)}</div>
@@ -1128,7 +1075,7 @@ function rowHtml(x) {
         <div class="fmt">${tags}</div>
       </div>
       ${countsHtml}
-      <div class="actions">${watchBtn}${mapBtn}${book}</div>
+      <div class="actions">${mapBtn}${book}</div>
     </div>`;
 }
 
@@ -1136,7 +1083,7 @@ function rowHtml(x) {
 // Seat map modal
 // ---------------------------------------------------------------------------
 
-async function openMap(sessionId) {
+async function openMap(sessionId, seatLabel) {
   const modal = $("#modal");
   const seatmap = $("#seatmap");
   const sub = $("#modalSub");
@@ -1156,6 +1103,10 @@ async function openMap(sessionId) {
 
   document.body.style.overflow = "hidden";
 
+  // The history panel loads independently: a failed seat map should not hide it.
+  $("#modalTimeline").hidden = true;
+  renderTimeline(sessionId);
+
   let map;
   try {
     const res = await fetch(`data/seats/${encodeURIComponent(sessionId)}.json`, { cache: "no-store" });
@@ -1167,6 +1118,18 @@ async function openMap(sessionId) {
   }
 
   seatmap.innerHTML = renderSeatMap(map);
+
+  if (seatLabel) {
+    const want = String(seatLabel);
+    const seat = [...seatmap.querySelectorAll("[data-seat]")].find(
+      (el) => el.dataset.seat === want,
+    );
+    if (seat) {
+      seat.scrollIntoView({ block: "nearest", inline: "center" });
+      seat.classList.add("seat-flash");
+      setTimeout(() => seat.classList.remove("seat-flash"), 4200);
+    }
+  }
 }
 
 function renderSeatMap(map) {
@@ -1195,7 +1158,7 @@ function renderSeatMap(map) {
       const label = `${seat.label} — ${statusWord(seat.status)}${filtered ? " (filtered)" : ""}`;
 
       cells.push(
-        `<button class="seat ${cls} ${filtered ? "is-filtered" : ""}" ` +
+        `<button class="seat ${cls} ${filtered ? "is-filtered" : ""}" data-seat="${esc(seat.label)}" ` +
           `title="${esc(label)}" aria-label="${esc(label)}" ${filtered ? "tabindex='-1'" : ""}></button>`,
       );
     }
@@ -1250,389 +1213,165 @@ document.addEventListener("keydown", (e) => {
 });
 
 // ---------------------------------------------------------------------------
-// Fluctuation tracker — good seats over time
+// Showing timeline — good seats over time, inside the seat-map modal
 //
 // history.json is a sparse delta tape: a baseline map plus one entry per
 // refresh containing only the sessions whose count changed. Replaying it
-// forward gives the full series for any session; date and theatre lines are
-// running sums maintained during the replay.
+// forward gives the full series for any session. events.json supplies the
+// per-seat marks: every good seat that appeared while we were watching.
 // ---------------------------------------------------------------------------
 
-const DATE_COLORS = ["#f5c518", "#34d399", "#60a5fa", "#f472b6", "#a78bfa"];
+const history = { data: null, promise: null };
 
-const LINE_PALETTE = [
-  "#f5c518", "#34d399", "#60a5fa", "#f472b6", "#a78bfa",
-  "#fb923c", "#22d3ee", "#a3e635", "#f87171", "#e879f9",
-  "#38bdf8", "#facc15", "#4ade80", "#fb7185", "#c084fc",
-];
-
-const TRACKER_VIEWS = [
-  { id: "dates", label: "Dates" },
-  { id: "theatres", label: "Theatres" },
-  { id: "showings", label: "Showings" },
-];
-
-const TRACKER_RANGES = [
-  { id: "24h", label: "24 h", days: 1 },
-  { id: "3d", label: "3 days", days: 3 },
-  { id: "all", label: "All", days: null },
-];
-
-const TRACKER_SCALES = [
-  { id: "auto", label: "Auto" },
-  { id: "zero", label: "From 0" },
-];
-
-const tracker = {
-  history: null,
-  tape: null,
-  view: "dates",
-  range: "all",
-  scale: "auto",
-  markers: true,
-  hidden: new Set(),
-};
-
-async function initTracker() {
-  const toggle = $("#trackerToggle");
-  const body = $("#trackerBody");
-  if (!toggle || !body) return;
-
-  toggle.addEventListener("click", () => {
-    const open = body.hidden;
-    body.hidden = !open;
-    toggle.setAttribute("aria-expanded", String(open));
-    toggle.classList.toggle("open", open);
-    if (open && tracker.tape) requestAnimationFrame(drawChart);
-  });
-
-  $("#trackerMarkers").addEventListener("change", (e) => {
-    tracker.markers = e.target.checked;
-    drawChart();
-  });
-
-  renderTrackerChips();
-
-  // The chart is drawn in real CSS pixels, so it must be redrawn when the
-  // viewport (or the sidebar width) changes.
-  let resizeTimer;
-  window.addEventListener("resize", () => {
-    clearTimeout(resizeTimer);
-    resizeTimer = setTimeout(() => {
-      if (!body.hidden && tracker.tape) drawChart();
-    }, 140);
-  });
-
-  try {
-    const res = await fetch("data/history.json", { cache: "no-store" });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    tracker.history = await res.json();
-  } catch {
-    tracker.history = null;
+function loadHistory() {
+  if (!history.promise) {
+    history.promise = fetch("data/history.json", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .catch(() => null)
+      .then((data) => (history.data = data));
   }
-
-  $("#tracker").hidden = false;
-
-  if (!tracker.history?.base) {
-    $("#trackerState").textContent = "collecting…";
-    $("#chartEmpty").textContent =
-      "No history yet — the first sample is written on the next refresh.";
-    $("#chartEmpty").hidden = false;
-    return;
-  }
-
-  tracker.tape = buildTape(tracker.history);
-  renderSummary();
-  updateTrackerState();
-  drawChart();
+  return history.promise;
 }
 
-// Replay the delta tape into per-date and per-theatre running totals.
-function buildTape(hist) {
-  const meta = new Map();
-  for (const s of state.index.sessions) {
-    meta.set(String(s.id), { date: s.date, theatreId: String(s.theatreId) });
-  }
-
-  const cur = new Map(Object.entries(hist.base));
-  const dt = new Map();
-  const tt = new Map();
-
-  for (const [id, v] of cur) {
-    const m = meta.get(id);
-    if (!m) continue;
-    dt.set(m.date, (dt.get(m.date) ?? 0) + v);
-    tt.set(m.theatreId, (tt.get(m.theatreId) ?? 0) + v);
-  }
+// Replay the delta tape for one session.
+function sessionSeries(hist, id) {
+  const key = String(id);
+  const base = hist?.base?.[key];
+  if (base == null || !hist.baseAt) return null;
 
   const t = [hist.baseAt];
-  const dates = {};
-  const theatres = {};
-
-  for (const iso of state.index.dates) dates[iso] = [dt.get(iso) ?? 0];
-  for (const th of state.index.theatres) theatres[String(th.id)] = [tt.get(String(th.id)) ?? 0];
-
-  for (const smp of hist.samples ?? []) {
-    t.push(smp.t);
-    for (const [id, v] of Object.entries(smp.d ?? {})) {
-      const old = cur.get(id) ?? 0;
-      if (old === v) continue;
-      cur.set(id, v);
-      const m = meta.get(id);
-      if (!m) continue;
-      dt.set(m.date, (dt.get(m.date) ?? 0) + (v - old));
-      tt.set(m.theatreId, (tt.get(m.theatreId) ?? 0) + (v - old));
-    }
-    for (const iso in dates) dates[iso].push(dt.get(iso) ?? 0);
-    for (const id in theatres) theatres[id].push(tt.get(id) ?? 0);
+  const values = [base];
+  for (const sample of hist.samples ?? []) {
+    t.push(sample.t);
+    const d = sample.d ?? {};
+    values.push(
+      Object.prototype.hasOwnProperty.call(d, key) ? d[key] : values[values.length - 1],
+    );
   }
-
-  return { t, dates, theatres, meta };
+  return { t, values };
 }
 
-// Individual series for a handful of watched sessions.
-function seriesForSessions(hist, ids) {
-  const want = [...ids].map(String);
-  const cur = {};
-  const out = {};
+async function renderTimeline(sessionId) {
+  const box = $("#modalTimeline");
+  const chart = $("#modalTimelineChart");
+  const rows = $("#modalTimelineRows");
+  const note = $("#modalTimelineNote");
+  if (!box || !chart || !rows || !note) return;
 
-  for (const id of want) {
-    cur[id] = hist.base[id] ?? 0;
-    out[id] = [cur[id]];
-  }
+  box.hidden = false;
+  chart.innerHTML = `<div class="tl-empty">Loading history…</div>`;
+  rows.innerHTML = "";
+  note.textContent = "";
 
-  for (const smp of hist.samples ?? []) {
-    const d = smp.d ?? {};
-    for (const id of want) {
-      if (Object.prototype.hasOwnProperty.call(d, id)) cur[id] = d[id];
-    }
-    for (const id of want) out[id].push(cur[id]);
-  }
+  const hist = await loadHistory();
+  if (ledger.ready) await ledger.ready.catch(() => {});
 
-  return out;
-}
+  const series = hist ? sessionSeries(hist, sessionId) : null;
+  const events = ledger.entries
+    .filter((e) => e.sessionId === String(sessionId))
+    .sort((a, b) => a.t - b.t);
 
-function chartSeries() {
-  const tape = tracker.tape;
-  const zeros = () => tape.t.map(() => 0);
-
-  if (tracker.view === "dates") {
-    return state.index.dates.map((iso, i) => ({
-      key: iso,
-      label: dateShort(iso),
-      color: DATE_COLORS[i % DATE_COLORS.length],
-      values: tape.dates[iso] ?? zeros(),
-    }));
-  }
-
-  if (tracker.view === "theatres") {
-    return state.index.theatres.map((th, i) => ({
-      key: String(th.id),
-      label: shortName(th.name),
-      color: LINE_PALETTE[i % LINE_PALETTE.length],
-      values: tape.theatres[th.id] ?? zeros(),
-    }));
-  }
-
-  if (state.watch.size === 0) return [];
-
-  const per = seriesForSessions(tracker.history, state.watch);
-  return [...state.watch].map((id, i) => ({
-    key: id,
-    label: sessionLabel(id),
-    color: LINE_PALETTE[i % LINE_PALETTE.length],
-    values: per[id] ?? zeros(),
-  }));
-}
-
-function drawChart() {
-  const svg = $("#chart");
-  const flow = $("#chartFlow");
-  const emptyEl = $("#chartEmpty");
-  const tip = $("#chartTip");
-  if (!svg || !flow || !tracker.tape) return;
-
-  renderSummary();
-  renderKpis();
-  renderChartGrid();
-
-  const everything = chartSeries();
-  const shown = everything.filter((s) => !tracker.hidden.has(s.key));
-  const { start, end } = visibleRange();
-  const n = end - start;
-
-  if (everything.length === 0 || shown.length === 0 || n < 2) {
-    svg.innerHTML = "";
-    flow.innerHTML = "";
-    svg.removeAttribute("viewBox");
-    flow.removeAttribute("viewBox");
-    svg.style.display = "none";
-    flow.style.display = "none";
-    tip.hidden = true;
-    emptyEl.hidden = false;
-    emptyEl.textContent =
-      everything.length === 0
-        ? "Star a showing (☆) in the list below to plot it here."
-        : shown.length === 0
-          ? "All series are hidden — tap a date or theatre card to bring one back."
-          : "Not enough samples yet — the chart appears after the next refresh.";
-    renderLegend(everything);
+  if (!series && events.length === 0) {
+    chart.innerHTML = "";
+    rows.innerHTML =
+      `<div class="tl-empty">History begins with the first refresh after this showing appeared.</div>`;
     return;
   }
 
-  svg.style.display = "";
-  flow.style.display = "";
-  emptyEl.hidden = true;
-  tip.hidden = true;
+  const open = events.filter((e) => e.c == null).length;
+  const lastSample = series ? Date.parse(series.t[series.t.length - 1]) : null;
+  note.textContent = series
+    ? `${events.length} seat${events.length === 1 ? "" : "s"} opened · ${open} still open` +
+      ` · latest sample ${fmtTipTime(lastSample)}`
+    : `${events.length} seat${events.length === 1 ? "" : "s"} opened · no count history yet`;
 
-  const wrap = $("#chartWrap");
-  const W = Math.max(300, Math.round(wrap.clientWidth || 720));
-  const compact = W < 560;
-  const H = compact ? 220 : 280;
-  const P = { l: compact ? 38 : 46, r: 12, t: 12, b: 8 };
+  chart.innerHTML = series
+    ? timelineSvg(series, events)
+    : `<div class="tl-empty">No seat-count history for this showing yet.</div>`;
+  rows.innerHTML = timelineRows(events);
+}
+
+function timelineRows(events) {
+  if (events.length === 0) return "";
+  const recent = [...events]
+    .sort((a, b) => (b.c ?? b.t) - (a.c ?? a.t))
+    .slice(0, 60);
+
+  return recent
+    .map((e) => {
+      const status =
+        e.c == null
+          ? `<span class="tl-st open">still open ${durationText(Date.now() - e.t)}</span>`
+          : `<span class="tl-st">claimed · held ${durationText(e.c - e.t)}</span>`;
+      return (
+        `<div class="tl-row"><b>${esc(e.label)}</b>` +
+        `<span>appeared ${fmtDayTime(e.t)}</span>${status}</div>`
+      );
+    })
+    .join("");
+}
+
+// A compact stock chart with one triangle per seat that appeared.
+function timelineSvg(series, events) {
+  const times = series.t.map(Date.parse);
+  const vals = series.values;
+  const W = 720;
+  const H = 138;
+  const P = { l: 34, r: 10, t: 10, b: 18 };
   const innerW = W - P.l - P.r;
   const innerH = H - P.t - P.b;
 
-  const t = tracker.tape.t;
-  const t0 = Date.parse(t[start]);
-  const t1 = Date.parse(t[end - 1]);
-  const span = Math.max(1, t1 - t0);
+  const t0 = times[0];
+  const t1 = Math.max(times[times.length - 1], t0 + 1);
+  const maxV = Math.max(1, ...vals);
+  const top = maxV * 1.1;
 
-  const visible = shown.map((s) => ({ ...s, values: s.values.slice(start, end) }));
-
-  let maxV = 0;
-  let minV = Infinity;
-  for (const s of visible) {
-    for (const v of s.values) {
-      if (v > maxV) maxV = v;
-      if (v < minV) minV = v;
-    }
-  }
-  if (!Number.isFinite(minV)) minV = 0;
-
-  let yMin;
-  let yMax;
-  if (tracker.scale === "zero") {
-    yMin = 0;
-    yMax = Math.max(1, maxV) * 1.1;
-  } else {
-    const pad = Math.max(1, (maxV - minV) * 0.12);
-    yMin = Math.max(0, minV - pad);
-    yMax = Math.max(yMin + 1, maxV + pad);
-  }
-
-  const X = (ms) => P.l + ((ms - t0) / span) * innerW;
-  const Y = (v) => P.t + (1 - (v - yMin) / (yMax - yMin)) * innerH;
+  const X = (ms) => P.l + ((ms - t0) / (t1 - t0)) * innerW;
+  const Y = (v) => P.t + (1 - v / top) * innerH;
 
   const parts = [];
 
-  // horizontal grid + y labels
-  for (let i = 0; i <= 4; i++) {
-    const v = yMin + ((yMax - yMin) / 4) * i;
+  // Grid + y labels.
+  for (let i = 0; i <= 3; i++) {
+    const v = (maxV / 3) * i;
     const y = Y(v);
     parts.push(
-      `<line class="grid" x1="${P.l}" y1="${y.toFixed(1)}" x2="${W - P.r}" y2="${y.toFixed(1)}"/>`,
-      `<text class="axis" x="${P.l - 6}" y="${(y + 4).toFixed(1)}" text-anchor="end">${fmtNum(Math.round(v))}</text>`,
+      `<line class="tl-grid" x1="${P.l}" y1="${y.toFixed(1)}" x2="${W - P.r}" y2="${y.toFixed(1)}"/>`,
+      `<text class="tl-axis" x="${P.l - 5}" y="${(y + 3).toFixed(1)}" text-anchor="end">${fmtNum(Math.round(v))}</text>`,
     );
   }
 
-  // Lines are decimated for rendering when there are thousands of points;
-  // the hover maths still uses the full resolution.
-  const step = Math.max(1, Math.ceil(n / Math.max(120, innerW)));
-  const markerPts = [];
-
-  for (const s of visible) {
-    const pts = [];
-    for (let i = 0; i < s.values.length; i += step) {
-      pts.push(`${X(Date.parse(t[start + i])).toFixed(1)},${Y(s.values[i]).toFixed(1)}`);
-    }
-    const lastIdx = s.values.length - 1;
-    if (lastIdx % step !== 0) {
-      pts.push(`${X(t1).toFixed(1)},${Y(s.values[lastIdx]).toFixed(1)}`);
-    }
-    parts.push(
-      `<polyline class="line" stroke="${s.color}" points="${pts.join(" ")}"/>`,
-    );
-
-    if (tracker.markers) {
-      // Per-series threshold so a busy date line does not swamp a quiet
-      // showing line. Accumulate drift so a slow sell-out still gets one
-      // marker rather than thirty.
-      const seriesMax = Math.max(1, ...s.values);
-      const thr = Math.max(3, seriesMax * 0.03);
-      let run = 0;
-      for (let i = 1; i < s.values.length; i++) {
-        run += s.values[i] - s.values[i - 1];
-        if (Math.abs(run) >= thr) {
-          markerPts.push({
-            x: X(Date.parse(t[start + i])),
-            y: Y(s.values[i]),
-            dir: run > 0 ? 1 : -1,
-            d: run,
-          });
-          run = 0;
-        }
-      }
-    }
+  // Decimate the line to roughly one point per pixel.
+  const step = Math.max(1, Math.ceil(times.length / Math.max(120, innerW)));
+  const pts = [];
+  for (let i = 0; i < times.length; i += step) {
+    pts.push(`${X(times[i]).toFixed(1)},${Y(vals[i]).toFixed(1)}`);
+  }
+  const last = times.length - 1;
+  if (last % step !== 0) {
+    pts.push(`${X(times[last]).toFixed(1)},${Y(vals[last]).toFixed(1)}`);
   }
 
-  // Cap markers so the chart stays readable on busy days.
-  const markers =
-    markerPts.length > 120
-      ? [...markerPts].sort((a, b) => Math.abs(b.d) - Math.abs(a.d)).slice(0, 120)
-      : markerPts;
-
-  for (const m of markers) {
-    const z = 4.5;
-    const pts =
-      m.dir > 0
-        ? `${m.x.toFixed(1)},${(m.y - z).toFixed(1)} ${(m.x - z).toFixed(1)},${(m.y + z).toFixed(1)} ${(m.x + z).toFixed(1)},${(m.y + z).toFixed(1)}`
-        : `${m.x.toFixed(1)},${(m.y + z).toFixed(1)} ${(m.x - z).toFixed(1)},${(m.y - z).toFixed(1)} ${(m.x + z).toFixed(1)},${(m.y - z).toFixed(1)}`;
-    parts.push(
-      `<polygon class="mk ${m.dir > 0 ? "up" : "down"}" points="${pts}">` +
-        `<title>${m.dir > 0 ? "+" : ""}${m.d} seats</title></polygon>`,
-    );
-  }
-
+  const floor = (H - P.b).toFixed(1);
   parts.push(
-    `<line id="cross" class="cross" x1="0" y1="${P.t}" x2="0" y2="${H - P.b}" visibility="hidden"/>`,
-    `<rect id="hoverRect" x="${P.l}" y="${P.t}" width="${innerW}" height="${innerH}" fill="transparent"/>`,
+    `<path class="tl-area" d="M ${X(t0).toFixed(1)} ${floor} L ${pts.join(" L ")} ` +
+      `L ${X(t1).toFixed(1)} ${floor} Z"/>`,
+    `<polyline class="tl-line" points="${pts.join(" ")}"/>`,
   );
 
-  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
-  svg.innerHTML = parts.join("");
+  // Seat marks, positioned at the curve height when the seat appeared.
+  const markStride = Math.max(1, Math.ceil(events.length / 300));
+  for (let i = 0; i < events.length; i += markStride) {
+    const e = events[i];
+    if (e.t < t0 || e.t > t1) continue;
 
-  const bucketNets = netBuckets(visible, start, end, t);
-  drawFlowChart(bucketNets, W, t0, span, P, compact);
-
-  // --- hover / touch ---
-  const rect = $("#hoverRect");
-  const cross = $("#cross");
-
-  const hideTip = () => {
-    tip.hidden = true;
-    cross.setAttribute("visibility", "hidden");
-  };
-
-  let hideTimer;
-  const showTip = (clientX, clientY) => {
-    const box = svg.getBoundingClientRect();
-    if (box.width === 0) return;
-    const px = ((clientX - box.left) / box.width) * W;
-    if (px < P.l || px > W - P.r) {
-      hideTip();
-      return;
-    }
-
-    const ms = t0 + ((px - P.l) / innerW) * span;
-
-    // Binary search for the nearest sample.
-    let lo = start;
-    let hi = end - 1;
-    let idx = start;
+    // Nearest sample at or before the seat's appearance.
+    let lo = 0;
+    let hi = times.length - 1;
+    let idx = 0;
     while (lo <= hi) {
       const mid = (lo + hi) >> 1;
-      if (Date.parse(t[mid]) <= ms) {
+      if (times[mid] <= e.t) {
         idx = mid;
         lo = mid + 1;
       } else {
@@ -1640,379 +1379,32 @@ function drawChart() {
       }
     }
 
-    const x = X(Date.parse(t[idx]));
-    cross.setAttribute("x1", x.toFixed(1));
-    cross.setAttribute("x2", x.toFixed(1));
-    cross.setAttribute("visibility", "visible");
-
-    const rows = visible
-      .map((s) => {
-        const v = s.values[idx - start] ?? 0;
-        const prev = idx > start ? s.values[idx - start - 1] ?? v : v;
-        const d = v - prev;
-        return (
-          `<div class="tip-row"><i style="background:${s.color}"></i>` +
-          `<span class="tip-name">${esc(s.label)}</span>` +
-          `<span class="tip-val">${v}</span>` +
-          `<span class="tip-d ${d > 0 ? "up" : d < 0 ? "down" : ""}">${d ? (d > 0 ? "+" : "") + d : ""}</span></div>`
-        );
-      })
-      .join("");
-
-    const bucket = Math.floor(Date.parse(t[idx]) / 1800000);
-    const net = bucketNets.get(bucket) ?? 0;
-
-    tip.innerHTML =
-      `<div class="tip-time">${fmtTipTime(Date.parse(t[idx]))}</div>` +
-      `<div class="tip-list">${rows}</div>` +
-      `<div class="tip-total"><span>30-min net</span>` +
-      `<b class="${net > 0 ? "up" : net < 0 ? "down" : ""}">${net > 0 ? "+" : ""}${net}</b></div>`;
-    tip.hidden = false;
-
-    const wrapBox = wrap.getBoundingClientRect();
-    const tipW = Math.min(260, Math.max(180, wrapBox.width - 8));
-    let left = clientX - wrapBox.left + 16;
-    if (left + tipW > wrapBox.width) left = clientX - wrapBox.left - tipW - 16;
-    tip.style.left = `${Math.max(4, left)}px`;
-    tip.style.top = `${Math.max(4, clientY - wrapBox.top - 12)}px`;
-  };
-
-  rect.addEventListener("pointerdown", (ev) => {
-    clearTimeout(hideTimer);
-    showTip(ev.clientX, ev.clientY);
-  });
-  rect.addEventListener("pointermove", (ev) => {
-    if (ev.pointerType === "mouse" || ev.buttons) showTip(ev.clientX, ev.clientY);
-  });
-  rect.addEventListener("pointerup", (ev) => {
-    if (ev.pointerType !== "mouse") hideTimer = setTimeout(hideTip, 2800);
-  });
-  rect.addEventListener("pointerleave", (ev) => {
-    if (ev.pointerType === "mouse") hideTip();
-  });
-  rect.addEventListener("pointercancel", hideTip);
-
-  renderLegend(everything);
-  updateTrackerState();
-}
-
-// Sum of visible-series changes per 30-minute bucket, keyed by bucket start.
-function netBuckets(visible, start, end, t) {
-  const map = new Map();
-  if (visible.length === 0) return map;
-
-  for (let i = start + 1; i < end; i++) {
-    const key = Math.floor(Date.parse(t[i]) / 1800000);
-    let diff = 0;
-    for (const s of visible) {
-      diff += (s.values[i - start] ?? 0) - (s.values[i - start - 1] ?? 0);
-    }
-    map.set(key, (map.get(key) ?? 0) + diff);
-  }
-  return map;
-}
-
-function drawFlowChart(bucketNets, W, t0, span, P, compact) {
-  const flow = $("#chartFlow");
-  if (!flow) return;
-
-  const H = compact ? 64 : 72;
-  const top = 6;
-  const axisH = 15;
-  const zero = top + (H - top - axisH) / 2;
-  const half = (H - top - axisH) / 2;
-  const innerW = W - P.l - P.r;
-
-  let maxAbs = 1;
-  for (const v of bucketNets.values()) maxAbs = Math.max(maxAbs, Math.abs(v));
-
-  const barW = Math.max(1, (1800000 / span) * innerW - 1);
-  const parts = [
-    `<line class="flow-zero" x1="${P.l}" y1="${zero.toFixed(1)}" x2="${W - P.r}" y2="${zero.toFixed(1)}"/>`,
-    `<text class="axis flow-label" x="${W - P.r}" y="${top + 8}" text-anchor="end">30-min net</text>`,
-  ];
-
-  for (const [key, v] of bucketNets) {
-    if (!v) continue;
-    const x = P.l + ((key * 1800000 - t0) / span) * innerW;
-    if (x + barW < P.l || x > W - P.r) continue;
-    const h = Math.max(1, (Math.abs(v) / maxAbs) * half);
-    const y = v > 0 ? zero - h : zero;
+    const x = X(e.t);
+    const y = Y(vals[idx]) - 3.5;
+    const open = e.c == null;
     parts.push(
-      `<rect class="flow-bar ${v > 0 ? "up" : "down"}" x="${x.toFixed(1)}" y="${y.toFixed(1)}" ` +
-        `width="${barW.toFixed(1)}" height="${h.toFixed(1)}" rx="1">` +
-        `<title>${v > 0 ? "+" : ""}${v} seats</title></rect>`,
+      `<polygon class="tl-mark ${open ? "open" : "taken"}" ` +
+        `points="${x.toFixed(1)},${(y - 5).toFixed(1)} ${(x - 3.4).toFixed(1)},${y.toFixed(1)} ` +
+        `${(x + 3.4).toFixed(1)},${y.toFixed(1)}">` +
+        `<title>${esc(e.label)} · ${open ? "still available" : "claimed"}</title></polygon>`,
     );
   }
 
-  // x labels live on the flow strip so the stock chart stays clean.
-  const count = compact ? 3 : 5;
-  for (let i = 0; i < count; i++) {
-    const ms = t0 + (span * i) / (count - 1);
-    const x = P.l + (i / (count - 1)) * innerW;
-    const anchor = i === 0 ? "start" : i === count - 1 ? "end" : "middle";
-    parts.push(
-      `<text class="axis" x="${x.toFixed(1)}" y="${H - 3}" text-anchor="${anchor}">${fmtAxisTime(ms, span)}</text>`,
-    );
-  }
-
-  flow.setAttribute("viewBox", `0 0 ${W} ${H}`);
-  flow.innerHTML = parts.join("");
-}
-
-function totalSeries() {
-  const tape = tracker.tape;
-  if (!tape) return [];
-  return tape.t.map((_, i) => {
-    let sum = 0;
-    for (const iso in tape.dates) sum += tape.dates[iso][i] ?? 0;
-    return sum;
-  });
-}
-
-function deltaOver(values, t, hours) {
-  if (values.length < 2) return 0;
-  const cutoff = Date.parse(t[t.length - 1]) - hours * 3600000;
-  let idx = 0;
-  for (let i = t.length - 1; i >= 0; i--) {
-    if (Date.parse(t[i]) <= cutoff) {
-      idx = i;
-      break;
-    }
-  }
-  return values[values.length - 1] - values[idx];
-}
-
-function renderSummary() {
-  const tape = tracker.tape;
-  if (!tape) return;
-
-  const totals = totalSeries();
-  const now = totals[totals.length - 1] ?? 0;
-  const d = deltaOver(totals, tape.t, 24);
-
-  const totalEl = $("#trackerTotal");
-  if (totalEl) totalEl.textContent = fmtNum(now);
-
-  const deltaEl = $("#trackerDelta");
-  if (deltaEl) {
-    deltaEl.textContent = d === 0 ? "no change · 24 h" : `${d > 0 ? "+" : ""}${d} · 24 h`;
-    deltaEl.className = "tracker-delta " + (d > 0 ? "up" : d < 0 ? "down" : "");
-  }
-
-  renderHeaderSpark(totals);
-}
-
-// Dense 30-minute net-change strip in the collapsed header: green bars are
-// seats opened, red bars are seats taken.
-function renderHeaderSpark(totals) {
-  const svg = $("#trackerSpark");
-  const tape = tracker.tape;
-  if (!svg || !tape || totals.length < 2) return;
-
-  const t = tape.t;
-  const buckets = new Map();
-  for (let i = 1; i < totals.length; i++) {
-    const key = Math.floor(Date.parse(t[i]) / 1800000);
-    buckets.set(key, (buckets.get(key) ?? 0) + (totals[i] - totals[i - 1]));
-  }
-  const vals = [...buckets.values()].slice(-96);
-  if (vals.length === 0) return;
-
-  const W = 88;
-  const H = 24;
-  const zero = H / 2;
-  const maxAbs = Math.max(1, ...vals.map((v) => Math.abs(v)));
-  const bw = Math.max(0.7, W / vals.length - 0.6);
-  const parts = [
-    `<line x1="0" y1="${zero}" x2="${W}" y2="${zero}" stroke="var(--line)" stroke-width="1"/>`,
-  ];
-
-  vals.forEach((v, i) => {
-    const x = (i / vals.length) * W;
-    // Square-root scaling keeps small half-hour moves visible next to the
-    // occasional big burst of openings.
-    const h = Math.max(0.7, Math.sqrt(Math.abs(v) / maxAbs) * (H / 2 - 1));
-    const y = v >= 0 ? zero - h : zero;
-    parts.push(
-      `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${bw.toFixed(1)}" ` +
-        `height="${h.toFixed(1)}" fill="${v >= 0 ? "var(--good)" : "#f87171"}" opacity=".82"/>`,
-    );
-  });
-
-  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
-  svg.innerHTML = parts.join("");
-}
-
-function renderKpis() {
-  const box = $("#trackerKpis");
-  const tape = tracker.tape;
-  if (!box || !tape) return;
-
-  const totals = totalSeries();
-  const now = totals[totals.length - 1] ?? 0;
-  const d24 = deltaOver(totals, tape.t, 24);
-  const lastMs = Date.parse(tape.t[tape.t.length - 1]);
-  const cutoff = lastMs - 86400000;
-
-  let opened = 0;
-  let taken = 0;
-  for (let i = 1; i < totals.length; i++) {
-    if (Date.parse(tape.t[i]) < cutoff) continue;
-    const diff = totals[i] - totals[i - 1];
-    if (diff > 0) opened += diff;
-    else taken -= diff;
-  }
-
-  const peak = totals.length ? Math.max(...totals) : 0;
-
-  const cards = [
-    { k: "Good seats now", v: fmtNum(now), cls: "good" },
-    { k: "24 h net", v: `${d24 > 0 ? "+" : ""}${d24}`, cls: d24 > 0 ? "up" : d24 < 0 ? "down" : "" },
-    { k: "Opened · 24 h", v: `+${opened}`, cls: "up" },
-    { k: "Taken · 24 h", v: `−${taken}`, cls: "down" },
-    { k: "Peak", v: fmtNum(peak), cls: "" },
-  ];
-
-  box.innerHTML = cards
-    .map(
-      (c) =>
-        `<div class="kpi ${c.cls}"><span class="kpi-v">${c.v}</span><span class="kpi-k">${c.k}</span></div>`,
-    )
-    .join("");
-}
-
-function renderChartGrid() {
-  const grid = $("#chartGrid");
-  const tape = tracker.tape;
-  if (!grid || !tape) return;
-
-  const dateCards = state.index.dates
-    .map((iso, i) => {
-      const values = tape.dates[iso] ?? [];
-      const now = values[values.length - 1] ?? 0;
-      const d = deltaOver(values, tape.t, 24);
-      const off = tracker.hidden.has(iso);
-      return (
-        `<button type="button" class="mini-card ${off ? "off" : ""}" data-key="${esc(iso)}" ` +
-        `aria-pressed="${!off}" title="Show or hide ${esc(dateShort(iso))}">` +
-        `<span class="mini-head"><span class="mini-label">${dateShort(iso)}</span>` +
-        `<span class="mini-val">${fmtNum(now)}</span></span>` +
-        miniSpark(values, DATE_COLORS[i % DATE_COLORS.length]) +
-        `<span class="mini-foot ${d > 0 ? "up" : d < 0 ? "down" : ""}">${
-          d === 0 ? "flat · 24 h" : `${d > 0 ? "+" : ""}${d} · 24 h`
-        }</span></button>`
-      );
-    })
-    .join("");
-
-  const ranked = state.index.theatres
-    .map((th) => {
-      const values = tape.theatres[th.id] ?? [];
-      return {
-        id: String(th.id),
-        name: shortName(th.name),
-        now: values[values.length - 1] ?? 0,
-        d: deltaOver(values, tape.t, 24),
-      };
-    })
-    .sort((a, b) => b.now - a.now || a.name.localeCompare(b.name));
-
-  const max = Math.max(1, ...ranked.map((r) => r.now));
-  const rankRows = ranked
-    .map((r, i) => {
-      const off = tracker.hidden.has(r.id);
-      const pct = Math.max(2, (r.now / max) * 100);
-      return (
-        `<button type="button" class="rank-row ${off ? "off" : ""}" data-key="${esc(r.id)}" ` +
-        `aria-pressed="${!off}" title="Show or hide ${esc(r.name)}">` +
-        `<span class="rank-n">${i + 1}</span>` +
-        `<span class="rank-name">${esc(r.name)}</span>` +
-        `<span class="rank-bar"><i style="width:${pct.toFixed(1)}%"></i></span>` +
-        `<span class="rank-val">${fmtNum(r.now)}</span>` +
-        `<span class="rank-d ${r.d > 0 ? "up" : r.d < 0 ? "down" : ""}">${
-          r.d === 0 ? "—" : `${r.d > 0 ? "+" : ""}${r.d}`
-        }</span></button>`
-      );
-    })
-    .join("");
-
-  grid.innerHTML =
-    `<div class="grid-block">` +
-    `<div class="grid-title">By date <span>tap to show / hide</span></div>` +
-    `<div class="mini-grid">${dateCards}</div></div>` +
-    `<div class="grid-block">` +
-    `<div class="grid-title">Theatres ranked <span>good seats now</span></div>` +
-    `<div class="rank-list">${rankRows}</div></div>`;
-
-  $$("[data-key]", grid).forEach((b) => {
-    b.addEventListener("click", () => {
-      const key = b.dataset.key;
-      if (tracker.hidden.has(key)) tracker.hidden.delete(key);
-      else tracker.hidden.add(key);
-      drawChart();
-    });
-  });
-}
-
-function miniSpark(values, color) {
-  const W = 160;
-  const H = 36;
-  const pad = 3;
-  const vals = values.length ? values : [0];
-
-  let min = Math.min(...vals);
-  let max = Math.max(...vals);
-  if (max === min) {
-    min -= 1;
-    max += 1;
-  }
-
-  const stride = Math.max(1, Math.ceil(vals.length / 80));
-  const pts = [];
-  for (let i = 0; i < vals.length; i += stride) {
-    const x = pad + (i / Math.max(1, vals.length - 1)) * (W - pad * 2);
-    const y = H - pad - ((vals[i] - min) / (max - min)) * (H - pad * 2);
-    pts.push(`${x.toFixed(1)},${y.toFixed(1)}`);
-  }
-  const lastX = W - pad;
-  const lastY = H - pad - ((vals[vals.length - 1] - min) / (max - min)) * (H - pad * 2);
-  pts.push(`${lastX.toFixed(1)},${lastY.toFixed(1)}`);
+  // Time axis: first and last sample.
+  parts.push(
+    `<text class="tl-axis" x="${P.l}" y="${H - 3}" text-anchor="start">${fmtAxisTime(t0, t1 - t0)}</text>`,
+    `<text class="tl-axis" x="${W - P.r}" y="${H - 3}" text-anchor="end">${fmtAxisTime(t1, t1 - t0)}</text>`,
+  );
 
   return (
-    `<svg class="mini-spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true">` +
-    `<polyline points="${pts.join(" ")}" fill="none" stroke="${color}" stroke-width="2" ` +
-    `vector-effect="non-scaling-stroke" stroke-linejoin="round" stroke-linecap="round"/>` +
-    `<circle cx="${lastX.toFixed(1)}" cy="${lastY.toFixed(1)}" r="2.6" fill="${color}"/></svg>`
+    `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Good seats over time">` +
+    `${parts.join("")}</svg>`
   );
 }
 
-function visibleRange() {
-  const t = tracker.tape?.t ?? [];
-  const range = TRACKER_RANGES.find((r) => r.id === tracker.range) ?? TRACKER_RANGES[2];
-  if (!range.days || t.length < 2) return { start: 0, end: t.length };
-
-  const last = Date.parse(t[t.length - 1]);
-  const cutoff = last - range.days * 86400000;
-  let start = 0;
-  while (start < t.length - 1 && Date.parse(t[start]) < cutoff) start++;
-  return { start, end: t.length };
-}
-
-function renderTrackerChips() {
-  buildChips($("#trackerView"), TRACKER_VIEWS, () => tracker.view, (id) => {
-    tracker.view = id;
-    drawChart();
-  });
-  buildChips($("#trackerRange"), TRACKER_RANGES, () => tracker.range, (id) => {
-    tracker.range = id;
-    drawChart();
-  });
-  buildChips($("#trackerScale"), TRACKER_SCALES, () => tracker.scale, (id) => {
-    tracker.scale = id;
-    drawChart();
-  });
-}
+// ---------------------------------------------------------------------------
+// Shared formatting + chip helpers
+// ---------------------------------------------------------------------------
 
 function buildChips(box, items, current, onPick) {
   if (!box) return;
@@ -2032,59 +1424,9 @@ function buildChips(box, items, current, onPick) {
   }
 }
 
-function renderLegend(series) {
-  const box = $("#chartLegend");
-  if (!box) return;
-
-  if (!series || series.length === 0) {
-    box.innerHTML = "";
-    return;
-  }
-
-  box.innerHTML = series
-    .map((s) => {
-      const off = tracker.hidden.has(s.key);
-      return (
-        `<button type="button" class="legend-item ${off ? "off" : ""}" ` +
-        `data-key="${esc(s.key)}" style="--c:${s.color}">` +
-        `<i></i><span>${esc(s.label)}</span></button>`
-      );
-    })
-    .join("");
-
-  $$(".legend-item", box).forEach((b) => {
-    b.addEventListener("click", () => {
-      const key = b.dataset.key;
-      if (tracker.hidden.has(key)) tracker.hidden.delete(key);
-      else tracker.hidden.add(key);
-      drawChart();
-    });
-  });
-}
-
-function updateTrackerState() {
-  const tape = tracker.tape;
-  if (!tape) return;
-  const last = Date.parse(tape.t[tape.t.length - 1]);
-  const ageMin = Math.max(0, Math.round((Date.now() - last) / 60000));
-  const age =
-    ageMin < 1 ? "just now" : ageMin < 60 ? `${ageMin} min ago` : `${Math.round(ageMin / 60)} h ago`;
-  const n = tape.t.length;
-  $("#trackerState").textContent = `${n} sample${n === 1 ? "" : "s"} · ${age}`;
-}
-
-// --- tracker formatting helpers ---
-
 function dateShort(iso) {
   const d = new Date(`${iso}T12:00:00`);
   return `${DOW[d.getDay()]} ${d.getDate()}`;
-}
-
-function sessionLabel(id) {
-  const s = state.index.sessions.find((x) => String(x.id) === String(id));
-  if (!s) return `#${id}`;
-  const d = new Date(`${s.date}T12:00:00`);
-  return `${DOW[d.getDay()]} ${d.getDate()} · ${fmtTime(s.start)} · ${shortName(s.theatreName)}`;
 }
 
 function fmtNum(n) {
@@ -2129,6 +1471,8 @@ const LEDGER_FILTERS = [
 ];
 
 const LEDGER_MAX_ROWS = 250;
+const LS_LEDGER_SEEN = "doomsday.ledgerSeen";
+const PING_CHIP_MS = 48 * 3600 * 1000;
 
 const ledger = {
   entries: [],
@@ -2136,6 +1480,10 @@ const ledger = {
   day: "all",
   format: "all",
   meta: new Map(),
+  seen: null, // sessionId -> last activity the user has read; null = first ever visit
+  sent: null, // alert audit log (sent.json)
+  pinged: new Set(), // showings alerted in the last 48 h
+  ready: null,
 };
 
 async function initLedger() {
@@ -2148,9 +1496,11 @@ async function initLedger() {
     body.hidden = !open;
     toggle.setAttribute("aria-expanded", String(open));
     toggle.classList.toggle("open", open);
+    if (open) markLedgerSeen();
   });
 
   ledger.meta = new Map(state.index.sessions.map((s) => [String(s.id), s]));
+  loadLedgerSeen();
 
   buildChips($("#ledgerFilter"), LEDGER_FILTERS, () => ledger.filter, (id) => {
     ledger.filter = id;
@@ -2174,12 +1524,76 @@ async function initLedger() {
     ledger.entries = [];
   }
 
+  try {
+    const res = await fetch("data/sent.json", { cache: "no-store" });
+    if (res.ok) ledger.sent = await res.json();
+  } catch { /* no audit log yet — the pane simply omits the line */ }
+
+  const cutoff = Date.now() - PING_CHIP_MS;
+  for (const entry of ledger.sent?.entries ?? []) {
+    const [sentMs, , , sessionIds] = entry;
+    if (Number(sentMs) < cutoff) continue;
+    for (const id of sessionIds ?? []) ledger.pinged.add(String(id));
+  }
+
   buildLedgerFilters();
   renderLedger();
 }
 
 // Day and screening-type chips, derived from the sessions the entries point at.
 // A day with nothing open still keeps its chip (stable UI, honest empty state).
+function loadLedgerSeen() {
+  try {
+    const raw = localStorage.getItem(LS_LEDGER_SEEN);
+    // A missing key means this is the very first visit: everything on the
+    // ledger counts as new, so the badge is meaningful from day one.
+    ledger.seen = raw ? JSON.parse(raw) : null;
+  } catch {
+    ledger.seen = null;
+  }
+}
+
+// Latest activity (open or claim) per showing.
+function latestBySession() {
+  const latest = new Map();
+  for (const e of ledger.entries) {
+    const stamp = e.c ?? e.t;
+    if (!(latest.get(e.sessionId) >= stamp)) latest.set(e.sessionId, stamp);
+  }
+  return latest;
+}
+
+function ledgerUnseen() {
+  const latest = latestBySession();
+  if (ledger.seen === null) return latest.size;
+  let n = 0;
+  for (const [id, stamp] of latest) {
+    if (stamp > (ledger.seen[id] ?? 0)) n++;
+  }
+  return n;
+}
+
+function updateLedgerBadge() {
+  const badge = $("#ledgerBadge");
+  if (!badge) return;
+  const unseen = ledgerUnseen();
+  badge.hidden = unseen === 0;
+  badge.textContent = String(unseen);
+  badge.title = `${unseen} showing${unseen === 1 ? "" : "s"} with seat activity since your last visit`;
+}
+
+function markLedgerSeen() {
+  const next = { ...(ledger.seen ?? {}) };
+  for (const [id, stamp] of latestBySession()) {
+    next[id] = Math.max(next[id] ?? 0, stamp);
+  }
+  ledger.seen = next;
+  try {
+    localStorage.setItem(LS_LEDGER_SEEN, JSON.stringify(next));
+  } catch { /* private mode — the badge just never clears */ }
+  updateLedgerBadge();
+}
+
 function buildLedgerFilters() {
   const seen = new Map();
   for (const e of ledger.entries) {
@@ -2222,17 +1636,29 @@ function buildLedgerFilters() {
 function renderLedger() {
   const list = $("#ledgerList");
   const note = $("#ledgerNote");
-  const badge = $("#ledgerBadge");
   const stateEl = $("#ledgerState");
   if (!list) return;
 
   const openCount = ledger.entries.filter((e) => e.c == null).length;
 
-  badge.hidden = openCount === 0;
-  badge.textContent = String(openCount);
+  updateLedgerBadge();
   stateEl.textContent = ledger.entries.length
     ? `${openCount} open · ${ledger.entries.length} seen`
     : "watching";
+
+  const pingEl = $("#ledgerPing");
+  if (pingEl) {
+    const last = ledger.sent?.entries?.[ledger.sent.entries.length - 1];
+    if (last) {
+      const total = Number(last[2]) || 0;
+      pingEl.hidden = false;
+      pingEl.innerHTML =
+        `Last ping ${esc(fmtDayTime(Number(last[0])))} · ` +
+        `${total} change${total === 1 ? "" : "s"} · ${esc(String(last[1] ?? ""))} priority`;
+    } else {
+      pingEl.hidden = true;
+    }
+  }
 
   let rows = ledger.entries;
   if (ledger.filter === "open") rows = rows.filter((e) => e.c == null);
@@ -2316,12 +1742,15 @@ function renderLedger() {
       fmt && fmt !== "zzz"
         ? `<span class="lg-fmt" title="${esc((s.experienceTypes ?? []).join(", "))}">${esc(fmt)}</span>`
         : "";
+    const pingBadge = ledger.pinged.has(g.sessionId)
+      ? `<span class="lg-ping" title="An alert was sent for this showing in the last 48 hours">pinged</span>`
+      : "";
 
     html.push(
       `<section class="ledger-group">` +
-        `<button type="button" class="lg-head" data-jump="${esc(g.sessionId)}" title="Jump to this showing">` +
+        `<button type="button" class="lg-head" data-open="${esc(g.sessionId)}" title="Open the seat map and history">` +
         `<span class="lg-when">${esc(when)}</span>` +
-        `<span class="lg-where">${esc(where)}${fmtBadge}</span>` +
+        `<span class="lg-where">${esc(where)}${fmtBadge}${pingBadge}</span>` +
         `<span class="lg-stats"><b>${g.entries.length}</b> seat${g.entries.length === 1 ? "" : "s"} · ` +
         `<span class="open">${g.open} open</span> · ${g.claimed} claimed</span>` +
         `</button>` +
@@ -2340,8 +1769,8 @@ function renderLedger() {
   if (rows.length > shownCount) noteBits.push(`newest ${shownCount} seats`);
   note.textContent = noteBits.join(" · ");
 
-  $$("[data-jump]", list).forEach((el) =>
-    el.addEventListener("click", () => jumpToSession(el.dataset.jump)),
+  $$("[data-open]", list).forEach((el) =>
+    el.addEventListener("click", () => openMap(el.dataset.open, el.dataset.seat)),
   );
 }
 
@@ -2352,33 +1781,12 @@ function ledgerRowHtml(e) {
       : `<span class="ev-status taken">claimed ${fmtDayTime(e.c)} · held ${durationText(e.c - e.t)}</span>`;
 
   return (
-    `<button type="button" class="ev-row" data-jump="${esc(e.sessionId)}">` +
+    `<button type="button" class="ev-row" data-open="${esc(e.sessionId)}" data-seat="${esc(e.label)}">` +
     `<span class="ev-seat">${esc(e.label)}</span>` +
     `<span class="ev-when">appeared ${fmtDayTime(e.t)}</span>` +
     status +
     `</button>`
   );
-}
-
-function jumpToSession(id) {
-  const s = ledger.meta.get(String(id));
-  if (!s) return;
-
-  if (state.date !== s.date) {
-    state.date = s.date;
-    renderDateStrip();
-    render();
-  }
-
-  const row = document.querySelector(`[data-session="${CSS.escape(String(id))}"]`);
-  if (!row) {
-    showBanner("That showing is currently hidden by your format filters.");
-    return;
-  }
-
-  row.scrollIntoView({ block: "center", behavior: "smooth" });
-  row.classList.add("flash");
-  setTimeout(() => row.classList.remove("flash"), 2200);
 }
 
 function durationText(ms) {

@@ -55,61 +55,6 @@
 
 <div class="banner" id="banner" hidden></div>
 
-<section class="tracker" id="tracker" hidden>
-  <button class="tracker-head" id="trackerToggle" type="button" aria-expanded="false" aria-controls="trackerBody">
-    <span class="tracker-title">📈 &nbsp;Seat fluctuation</span>
-    <span class="tracker-summary">
-      <strong id="trackerTotal">—</strong>
-      <span class="tracker-delta" id="trackerDelta">—</span>
-    </span>
-    <svg class="tracker-spark" id="trackerSpark" aria-hidden="true"></svg>
-    <span class="tracker-state" id="trackerState">loading…</span>
-    <span class="tracker-caret" aria-hidden="true">▾</span>
-  </button>
-
-  <div class="tracker-body" id="trackerBody" hidden>
-    <div class="tracker-bar">
-      <div class="ctrl">
-        <span class="ctrl-label">View</span>
-        <div class="chips" id="trackerView" role="group" aria-label="Chart view"></div>
-      </div>
-
-      <div class="ctrl">
-        <span class="ctrl-label">Range</span>
-        <div class="chips" id="trackerRange" role="group" aria-label="Time range"></div>
-      </div>
-
-      <div class="ctrl">
-        <span class="ctrl-label">Scale</span>
-        <div class="chips" id="trackerScale" role="group" aria-label="Chart scale"></div>
-      </div>
-
-      <label class="toggle">
-        <input type="checkbox" id="trackerMarkers" checked>
-        <span>Mark jumps</span>
-      </label>
-    </div>
-
-    <div class="tracker-kpis" id="trackerKpis"></div>
-    <div class="chart-grid" id="chartGrid"></div>
-
-    <div class="chart-wrap" id="chartWrap">
-      <div class="chart-empty" id="chartEmpty" hidden></div>
-      <svg id="chart" role="img" aria-label="Seats remaining over time"></svg>
-      <svg id="chartFlow" aria-hidden="true"></svg>
-      <div class="chart-tip" id="chartTip" hidden></div>
-    </div>
-
-    <div class="chart-legend" id="chartLegend"></div>
-
-    <p class="chart-note">
-      One point per refresh — about every 5 minutes by day, 15 overnight.
-      Bars show net seats opened (green) or taken (red) per 30 minutes.
-      Tap or hover the chart for exact values.
-    </p>
-  </div>
-</section>
-
 <section class="ledger" id="ledger" hidden>
   <button class="ledger-head" id="ledgerToggle" type="button" aria-expanded="false" aria-controls="ledgerBody">
     <span class="ledger-title">🔔 &nbsp;Newly available</span>
@@ -137,11 +82,13 @@
 
     <div class="ledger-list" id="ledgerList"></div>
 
+    <div class="ledger-ping" id="ledgerPing" hidden></div>
+
     <p class="chart-note">
       Every seat here was available but empty at one refresh and gone at a later one — a real
       ticket, or a seat released and re-held. Detection is one refresh apart, so a seat that
-      appeared and sold between two polls is invisible. Tap a showing to jump to it; tap a seat
-      to open the map.
+      appeared and sold between two polls is invisible. Tap a showing or a seat to open the
+      seat map; the map shows that showing’s history.
     </p>
   </div>
 </section>
@@ -299,9 +246,10 @@
     Filtered seats are shown dimmed so you keep your bearings — they don’t count toward “good seats”.
   </p>
   <p class="fine">
-    Unofficial fan project. Seat data is fetched from Cineplex’s public API and may be delayed or wrong
-    — always confirm on Cineplex before you rely on it. Not affiliated with Cineplex, Marvel or Disney.
-    This site does not sell tickets.
+    This is an unofficial, non-commercial fan project. It is not affiliated with, endorsed by, or
+    sponsored by Cineplex, Marvel, or Disney, and it does not sell tickets — bookings happen on
+    cineplex.com. Seat data is fetched from Cineplex’s public API and may be delayed or wrong, so
+    always confirm on Cineplex before you rely on it.
   </p>
 </footer>
 
@@ -313,6 +261,14 @@
     <p class="modal-sub" id="modalSub"></p>
     <div class="map-legend" id="modalLegend"></div>
     <div class="map-scroll"><div class="seatmap" id="seatmap"></div></div>
+    <section class="tl" id="modalTimeline" hidden>
+      <div class="tl-head">
+        <span class="tl-title">Good seats over time</span>
+        <span class="tl-note" id="modalTimelineNote"></span>
+      </div>
+      <div class="tl-chart" id="modalTimelineChart"></div>
+      <div class="tl-rows" id="modalTimelineRows"></div>
+    </section>
     <div class="modal-foot">
       <a class="btn" id="modalBook" target="_blank" rel="noopener">Book on Cineplex ↗</a>
     </div>
