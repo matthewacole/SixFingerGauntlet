@@ -17,8 +17,10 @@
 # The sleep is not fixed: scripts/cadence.mjs computes it from the last run's
 # health. Healthy → 180 s (~5-minute cycle). Failed requests step back to
 # 480 s (~10-minute) and then 780 s (~15-minute); three clean runs step back
-# down. 02:00–06:00 America/New_York always runs at 780 s so the night is
-# quiet. GitHub Pages' "10 builds per hour" soft limit does not apply to
+# down. During opening week (Dec 16–21 ET) the healthy hop tightens to 60 s
+# (~3-minute cycle), with 180/480 as its degraded steps. 02:00–06:00
+# America/New_York always runs at 780 s so the night is quiet.
+# GitHub Pages' "10 builds per hour" soft limit does not apply to
 # custom Actions workflows, which is what this deploy uses.
 #
 # ---------------------------------------------------------------------------

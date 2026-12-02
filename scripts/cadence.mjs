@@ -8,15 +8,24 @@
 //   level 1 → sleep 480  (~10-minute cycle)  ← first step back
 //   level 2 → sleep 780  (~15-minute cycle)  ← second step back
 //
+// Opening week (Dec 16–21 2026, America/New_York) polls harder:
+//
+//   level 0 → sleep 60   (~3-minute cycle)
+//   level 1 → sleep 180  (~5-minute cycle)
+//   level 2 → sleep 480  (~10-minute cycle)
+//
+// The level is shared across both ladders, so a bad run on Dec 15 carries
+// its caution into Dec 16 and vice versa. Only the chosen ladder changes.
+//
 // Stepping:
 //   • any failed request (showtimes, availability, layout) or a crashed run
 //     moves the level UP one notch;
 //   • a clean run moves it DOWN one notch, so recovery is 15 → 10 → 5 over
 //     three good runs instead of a snap back that re-triggers throttling.
 //
-// 02:00–06:00 America/New_York always sleeps 780 (quiet hours). The level is
-// still updated during that window, so a bad night does not greet the morning
-// at five-minute speed.
+// 02:00–06:00 America/New_York always sleeps 780 (quiet hours), opening week
+// included. The level is still updated during that window, so a bad night
+// does not greet the morning at three-minute speed.
 //
 // Usage: node scripts/cadence.mjs <fetch-step-outcome>
 // Writes `sleep=NNN` and `level=N` to $GITHUB_OUTPUT — GitHub Actions does not
@@ -33,6 +42,9 @@ const CADENCE_FILE = path.join(ROOT, "cadence.json");
 const INDEX_FILE = path.join(ROOT, "public", "data", "index.json");
 
 const SLEEPS = [180, 480, 780];
+const OPENING_SLEEPS = [60, 180, 480];
+const OPENING_FIRST = "2026-12-16";
+const OPENING_LAST = "2026-12-21";
 const QUIET_SLEEP = 780;
 
 async function readJson(file) {
@@ -72,7 +84,18 @@ const indexFresh =
 
 const failed = fetchOutcome !== "success" || !indexFresh || failures > 0;
 
-level = failed ? Math.min(level + 1, SLEEPS.length - 1) : Math.max(level - 1, 0);
+// Calendar date in the same zone the quiet-hours check uses. en-CA formats as
+// YYYY-MM-DD, which compares correctly as a string.
+const etDate = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "America/New_York",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+}).format(now);
+const opening = etDate >= OPENING_FIRST && etDate <= OPENING_LAST;
+const ladder = opening ? OPENING_SLEEPS : SLEEPS;
+
+level = failed ? Math.min(level + 1, ladder.length - 1) : Math.max(level - 1, 0);
 
 const hour = Number(
   new Intl.DateTimeFormat("en-US", {
@@ -82,12 +105,13 @@ const hour = Number(
   }).format(now),
 );
 const quiet = hour >= 2 && hour < 6;
-const sleep = quiet ? QUIET_SLEEP : SLEEPS[level];
+const sleep = quiet ? QUIET_SLEEP : ladder[level];
 
 const record = {
   level,
   sleep,
   quiet,
+  opening,
   failures,
   failed,
   at: now.toISOString(),
@@ -103,7 +127,8 @@ if (process.env.GITHUB_OUTPUT) {
 
 console.log(
   `cadence: level ${level} · ${failures} failed request${failures === 1 ? "" : "s"}` +
-    `${failed ? "" : " · healthy"}${quiet ? " · quiet hours" : ""} → sleep ${sleep}s` +
+    `${failed ? "" : " · healthy"}${opening ? " · opening week" : ""}` +
+    `${quiet ? " · quiet hours" : ""} → sleep ${sleep}s` +
     ` (~${Math.round((sleep + 120) / 60)}-minute cycle)`,
 );
 console.log(`sleep=${sleep}`);
