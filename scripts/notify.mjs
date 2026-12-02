@@ -6,6 +6,11 @@
 //   NTFY_DRY=1   print the built message instead of sending (local testing).
 //                Never commits state.json, so the next real run still alerts.
 //
+// A confirmed send also appends one entry to public/data/sent.json:
+//   { v: 1, entries: [[sentMs, priority, count, [sessionIds], headline], …] }
+// The site reads it for the "Last ping" line and the "pinged" chip. The log is
+// capped at 60 entries. A dry run writes nothing.
+//
 // Non-negotiable rules (see plan §8):
 //   1. Send FIRST, commit state.json only after ntfy confirms HTTP 200.
 //      A lost alert is unrecoverable; a lost state write is not.
@@ -25,6 +30,8 @@ const INDEX_PATH = path.join(ROOT, "public", "data", "index.json");
 const CONFIG_PATH = path.join(ROOT, "public", "data", "alert-config.json");
 const STATE_PATH = path.join(ROOT, "state.json");
 const EVENTS_PATH = path.join(ROOT, "public", "data", "events.json");
+const SENT_PATH = path.join(ROOT, "public", "data", "sent.json");
+const SENT_MAX = 60;         // audit-log entries kept (newest last)
 
 const DEFAULT_CONFIG = {
   enabled: true,
@@ -36,7 +43,7 @@ const DEFAULT_CONFIG = {
   siteUrl: "",
 };
 
-const STALE_AFTER_MIN = 30; // daytime runs every ~5 min, nights every ~15: 30 = 6 or 2 missed
+const STALE_AFTER_MIN = 30; // daytime runs every 3–5 min, nights every ~15: 30 = 6+ missed
 const MAX_BODY = 3500;      // ntfy hard cap is 4096 bytes
 const MAX_NEW_LINES = 6;
 const MAX_JUMP_LINES = 8;
@@ -102,6 +109,15 @@ function buildBaseline(index, dataStale) {
     committedAt: new Date().toISOString(),
     sessions,
   };
+}
+
+// Alert audit log: only called after ntfy returns HTTP 200. Missing or
+// corrupted sent.json is treated as empty — the push already succeeded.
+async function recordSent(entry) {
+  const prev = (await loadJson(SENT_PATH)) ?? { v: 1, entries: [] };
+  const entries = Array.isArray(prev.entries) ? prev.entries : [];
+  entries.push([entry.sentMs, entry.priority, entry.count, entry.sessionIds, entry.headline]);
+  await writeJson(SENT_PATH, { v: 1, entries: entries.slice(-SENT_MAX) });
 }
 
 // ---------------------------------------------------------------------------
@@ -298,6 +314,21 @@ async function main() {
 
     const ack = await res.json().catch(() => ({}));
     await writeJson(STATE_PATH, baseline);
+
+    // Audit log for the UI ("Last ping …" + per-showing "pinged" chip).
+    // Best-effort: a failed audit write must never retract a delivered alert.
+    try {
+      await recordSent({
+        sentMs: Date.now(),
+        priority: headers.Priority,
+        count,
+        sessionIds: [...new Set([...news, ...jumps.map((j) => j.s)].map((s) => String(s.id)))],
+        headline: body.split("\n")[0],
+      });
+    } catch (err) {
+      log(`sent.json write failed (alert already delivered): ${err?.message ?? err}`);
+    }
+
     log(
       `sent ${count} trigger(s) as ${headers.Priority} (id ${ack.id ?? "?"}) — state committed`,
     );
