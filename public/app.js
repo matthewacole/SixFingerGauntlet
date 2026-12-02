@@ -1470,6 +1470,11 @@ const LEDGER_FILTERS = [
   { id: "all", label: "All" },
 ];
 
+const LEDGER_SORTS = [
+  { id: "time", label: "Newest" },
+  { id: "theatre", label: "Theatre" },
+];
+
 const LEDGER_MAX_ROWS = 250;
 const LS_LEDGER_SEEN = "doomsday.ledgerSeen";
 const PING_CHIP_MS = 48 * 3600 * 1000;
@@ -1479,6 +1484,7 @@ const ledger = {
   filter: "open",
   day: "all",
   format: "all",
+  sort: "time",
   meta: new Map(),
   seen: null, // sessionId -> last activity the user has read; null = first ever visit
   sent: null, // alert audit log (sent.json)
@@ -1631,6 +1637,11 @@ function buildLedgerFilters() {
       renderLedger();
     },
   );
+
+  buildChips($("#ledgerSort"), LEDGER_SORTS, () => ledger.sort, (id) => {
+    ledger.sort = id;
+    renderLedger();
+  });
 }
 
 function renderLedger() {
@@ -1674,8 +1685,10 @@ function renderLedger() {
     });
   }
 
-  // Newest activity first: a claim is news too, so judge by the later stamp.
-  rows = [...rows].sort((a, b) => (b.c ?? b.t) - (a.c ?? a.t));
+  // Appearance time is the ledger's clock: a later claim is shown on the row
+  // but never moves it. Seats from the same poll tie-break by label, so the
+  // order is stable refresh to refresh.
+  rows = [...rows].sort((a, b) => b.t - a.t || a.label.localeCompare(b.label));
 
   if (rows.length === 0) {
     const what =
@@ -1697,80 +1710,175 @@ function renderLedger() {
     return;
   }
 
-  // Group the events by showing. Each batch is one screening, so the
-  // theatre name never has to be repeated or truncated in every row.
+  const groups = buildLedgerGroups(rows);
+  const view =
+    ledger.sort === "theatre" ? theatreLedgerHtml(groups) : flatLedgerHtml(rows);
+
+  list.classList.toggle("flat", ledger.sort === "time");
+  list.innerHTML = view.html;
+
+  const noteBits = [];
+  if (ledger.day !== "all" || ledger.format !== "all") {
+    noteBits.push(`${rows.length} of ${ledger.entries.length} seats`);
+  } else {
+    noteBits.push(`${rows.length} seat${rows.length === 1 ? "" : "s"}`);
+  }
+  if (ledger.sort === "theatre") {
+    noteBits.push(`${groups.length} showing${groups.length === 1 ? "" : "s"}`);
+  }
+  if (rows.length > view.shownCount) noteBits.push(`newest ${view.shownCount} shown`);
+  note.textContent = noteBits.join(" · ");
+
+  $$("[data-open]", list).forEach((el) =>
+    el.addEventListener("click", () => openMap(el.dataset.open, el.dataset.seat)),
+  );
+}
+
+// Group the events by showing. Each batch is one screening, so the theatre
+// name never has to be repeated or truncated in every row.
+function buildLedgerGroups(rows) {
   const bySession = new Map();
   for (const e of rows) {
     if (!bySession.has(e.sessionId)) bySession.set(e.sessionId, []);
     bySession.get(e.sessionId).push(e);
   }
 
-  const groups = [...bySession.entries()]
-    .map(([sessionId, entries]) => {
-      const open = entries.filter((e) => e.c == null).length;
-      const claimed = entries.length - open;
-      const latest = Math.max(...entries.map((e) => e.c ?? e.t));
-      entries.sort((a, b) => (b.c ?? b.t) - (a.c ?? a.t));
+  return [...bySession.entries()].map(([sessionId, entries]) => {
+    const open = entries.filter((e) => e.c == null).length;
+    entries.sort((a, b) => b.t - a.t || a.label.localeCompare(b.label));
+    return {
+      sessionId,
+      session: ledger.meta.get(sessionId),
+      entries,
+      open,
+      claimed: entries.length - open,
+    };
+  });
+}
+
+// Flat list: every seat is one row, newest appearance first, with enough
+// showing context on the row to make the theatre and time obvious.
+function flatLedgerHtml(rows) {
+  const take = rows.slice(0, LEDGER_MAX_ROWS);
+  return { html: take.map(flatRowHtml).join(""), shownCount: take.length };
+}
+
+function flatRowHtml(e) {
+  const s = ledger.meta.get(e.sessionId);
+  const when = s ? `${dateShort(s.date)} · ${fmtTime(s.start)}` : "showing no longer listed";
+  const where = s ? `${shortName(s.theatreName)} · ${s.auditorium}` : `#${e.sessionId}`;
+  const fmt = s ? primaryFormat(s) : "";
+  const fmtBadge =
+    fmt && fmt !== "zzz"
+      ? `<span class="lg-fmt" title="${esc((s.experienceTypes ?? []).join(", "))}">${esc(fmt)}</span>`
+      : "";
+  const pingBadge = ledger.pinged.has(e.sessionId)
+    ? `<span class="lg-ping" title="An alert was sent for this showing in the last 48 hours">pinged</span>`
+    : "";
+  const status =
+    e.c == null
+      ? `<span class="ev-status open">available ${durationText(Date.now() - e.t)}</span>`
+      : `<span class="ev-status taken">claimed ${fmtDayTime(e.c)} · held ${durationText(e.c - e.t)}</span>`;
+
+  return (
+    `<button type="button" class="ev-row flat" data-open="${esc(e.sessionId)}" data-seat="${esc(e.label)}">` +
+    `<span class="ev-seat">${esc(e.label)}</span>` +
+    `<span class="ev-show"><span class="ev-show-when">${esc(when)}</span>` +
+    `<span class="ev-show-where"> · ${esc(where)}</span>${fmtBadge}${pingBadge}</span>` +
+    `<span class="ev-when">appeared ${fmtDayTime(e.t)}</span>` +
+    status +
+    `</button>`
+  );
+}
+
+// Theatre view: group under venue headings (A–Z), showings by start time,
+// seats newest-first inside each showing.
+function theatreLedgerHtml(groups) {
+  const byTheatre = new Map();
+  for (const g of groups) {
+    const key = g.session ? String(g.session.theatreId) : "?";
+    if (!byTheatre.has(key)) byTheatre.set(key, []);
+    byTheatre.get(key).push(g);
+  }
+
+  const blocks = [...byTheatre.entries()]
+    .map(([id, list]) => {
+      list.sort(
+        (a, b) => showingStart(a) - showingStart(b) || a.sessionId.localeCompare(b.sessionId),
+      );
       return {
-        sessionId,
-        session: ledger.meta.get(sessionId),
-        entries,
-        open,
-        claimed,
-        latest,
+        id,
+        name: id === "?" ? "Unknown theatre" : shortName(theatreName(id)),
+        list,
       };
     })
-    .sort((a, b) => b.latest - a.latest);
+    .sort((a, b) => {
+      if (a.id === "?") return 1;
+      if (b.id === "?") return -1;
+      return a.name.localeCompare(b.name);
+    });
 
   let remaining = LEDGER_MAX_ROWS;
   let shownCount = 0;
   const html = [];
 
-  for (const g of groups) {
+  for (const block of blocks) {
     if (remaining <= 0) break;
-    const take = g.entries.slice(0, remaining);
-    remaining -= take.length;
-    shownCount += take.length;
 
-    const s = g.session;
-    const when = s ? `${dateShort(s.date)} · ${fmtTime(s.start)}` : "showing no longer listed";
-    const where = s
-      ? `${shortName(s.theatreName)} · ${s.auditorium}`
-      : `#${g.sessionId}`;
-    const fmt = s ? primaryFormat(s) : "";
-    const fmtBadge =
-      fmt && fmt !== "zzz"
-        ? `<span class="lg-fmt" title="${esc((s.experienceTypes ?? []).join(", "))}">${esc(fmt)}</span>`
-        : "";
-    const pingBadge = ledger.pinged.has(g.sessionId)
-      ? `<span class="lg-ping" title="An alert was sent for this showing in the last 48 hours">pinged</span>`
-      : "";
+    const seats = block.list.reduce((n, g) => n + g.entries.length, 0);
+    const open = block.list.reduce((n, g) => n + g.open, 0);
+    const inner = [];
+
+    for (const g of block.list) {
+      if (remaining <= 0) break;
+      const take = g.entries.slice(0, remaining);
+      remaining -= take.length;
+      shownCount += take.length;
+      inner.push(ledgerGroupHtml(g, take));
+    }
 
     html.push(
-      `<section class="ledger-group">` +
-        `<button type="button" class="lg-head" data-open="${esc(g.sessionId)}" title="Open the seat map and history">` +
-        `<span class="lg-when">${esc(when)}</span>` +
-        `<span class="lg-where">${esc(where)}${fmtBadge}${pingBadge}</span>` +
-        `<span class="lg-stats"><b>${g.entries.length}</b> seat${g.entries.length === 1 ? "" : "s"} · ` +
-        `<span class="open">${g.open} open</span> · ${g.claimed} claimed</span>` +
-        `</button>` +
-        `<div class="lg-rows">${take.map(ledgerRowHtml).join("")}</div>` +
+      `<section class="lg-theatre">` +
+        `<div class="lg-theatre-head"><span>${esc(block.name)}</span>` +
+        `<span class="meta">${block.list.length} showing${block.list.length === 1 ? "" : "s"} · ` +
+        `${seats} seat${seats === 1 ? "" : "s"} · ${open} open</span></div>` +
+        inner.join("") +
         `</section>`,
     );
   }
 
-  list.innerHTML = html.join("");
+  return { html: html.join(""), shownCount };
+}
 
-  const noteBits = [];
-  if (ledger.day !== "all" || ledger.format !== "all") {
-    noteBits.push(`${rows.length} of ${ledger.entries.length} seats`);
-  }
-  noteBits.push(`${groups.length} showing${groups.length === 1 ? "" : "s"}`);
-  if (rows.length > shownCount) noteBits.push(`newest ${shownCount} seats`);
-  note.textContent = noteBits.join(" · ");
+function showingStart(g) {
+  return g.session ? Date.parse(g.session.start) : Number.MAX_SAFE_INTEGER;
+}
 
-  $$("[data-open]", list).forEach((el) =>
-    el.addEventListener("click", () => openMap(el.dataset.open, el.dataset.seat)),
+function ledgerGroupHtml(g, entries) {
+  const s = g.session;
+  const when = s ? `${dateShort(s.date)} · ${fmtTime(s.start)}` : "showing no longer listed";
+  const where = s
+    ? `${shortName(s.theatreName)} · ${s.auditorium}`
+    : `#${g.sessionId}`;
+  const fmt = s ? primaryFormat(s) : "";
+  const fmtBadge =
+    fmt && fmt !== "zzz"
+      ? `<span class="lg-fmt" title="${esc((s.experienceTypes ?? []).join(", "))}">${esc(fmt)}</span>`
+      : "";
+  const pingBadge = ledger.pinged.has(g.sessionId)
+    ? `<span class="lg-ping" title="An alert was sent for this showing in the last 48 hours">pinged</span>`
+    : "";
+
+  return (
+    `<section class="ledger-group">` +
+      `<button type="button" class="lg-head" data-open="${esc(g.sessionId)}" title="Open the seat map and history">` +
+      `<span class="lg-when">${esc(when)}</span>` +
+      `<span class="lg-where">${esc(where)}${fmtBadge}${pingBadge}</span>` +
+      `<span class="lg-stats"><b>${g.entries.length}</b> seat${g.entries.length === 1 ? "" : "s"} · ` +
+      `<span class="open">${g.open} open</span> · ${g.claimed} claimed</span>` +
+      `</button>` +
+      `<div class="lg-rows">${entries.map(ledgerRowHtml).join("")}</div>` +
+      `</section>`
   );
 }
 
