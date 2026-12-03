@@ -80,15 +80,30 @@ const THEATRE_GEO = {
 };
 const CORE = [43.6561, -79.3802];
 
-// Presale demand by date. Thursday previews are running hotter than opening
-// day, so the order is Thu > Fri > Sat > Sun > Mon.
-const DAY_WEIGHT = {
+// Fallback demand shape, used only when a date or venue has too little live
+// inventory to measure. The live supply model (buildSupply) overrides it: the
+// hand-tuned order goes stale the moment Cineplex adds or pulls a slate.
+const DAY_PRIOR = {
   "2026-12-17": 28,
   "2026-12-18": 26,
   "2026-12-19": 17,
   "2026-12-20": 11,
   "2026-12-21": 6,
 };
+
+// Live demand maps inventory + 24h sales pace onto the 28-point day component.
+// Fill is the primary signal; pace is a capped nudge because most dates still
+// have tiny absolute sales this far out.
+const DAY_POINTS = 28;
+const FILL_FLOOR = 0.40;
+const FILL_SPAN = 0.45;
+const PACE_SCALE = 1.5;
+const PACE_CAP = 0.06;
+const OBSERVED_WEIGHT = 0.85;
+const VENUE_WEIGHT = 0.8;
+const VENUE_MIN_SHOWINGS = 3;
+const VENUE_MIN_CAPACITY = 500;
+const LIVE_POLL_MS = 30000;
 
 const DIFF_BANDS = [
   { min: 80, label: "Very hard", cls: "d4" },
@@ -107,6 +122,8 @@ async function boot() {
     const res = await fetch("data/index.json", { cache: "no-store" });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     state.index = await res.json();
+    live.etag = res.headers.get("etag");
+    live.lastModified = res.headers.get("last-modified");
   } catch (err) {
     $("#main").innerHTML = "";
     showBanner(`Cineplex is not answering right now. (${err.message})`, true);
@@ -154,6 +171,8 @@ async function boot() {
     updateFilterCount();
     render();
   });
+
+  startLivePolling();
 }
 
 // ---------------------------------------------------------------------------
@@ -889,19 +908,17 @@ function sessionHidden(s) {
 function renderStamp() {
   const d = new Date(state.index.generatedAt);
   const el = $("#stamp");
-  el.textContent = `data as of ${d.toLocaleString("en-CA", {
+  const when = d.toLocaleString("en-CA", {
     month: "short", day: "numeric", hour: "2-digit", minute: "2-digit",
-  })}`;
+  });
 
   // Warn when the snapshot is older than 30 minutes (runs every ~5 by day,
-  // ~15 overnight).
+  // ~15 overnight). A live refresh clears the warning again.
   const ageMin = (Date.now() - d.getTime()) / 60000;
-  if (ageMin > 30) {
-    el.classList.add("stale");
-    el.textContent = `data as of ${d.toLocaleString("en-CA", {
-      month: "short", day: "numeric", hour: "2-digit", minute: "2-digit",
-    })} — may be stale`;
-  }
+  const stale = ageMin > 30;
+  el.classList.toggle("stale", stale);
+  el.textContent = `data as of ${when}${stale ? " — may be stale" : ""}`;
+  el.title = "Refreshes every 30 seconds while this tab is visible";
 }
 
 function renderDateStrip() {
@@ -1107,7 +1124,8 @@ function sorterFor(mode) {
 
 const eventsCache = { promise: null };
 
-function loadEvents() {
+function loadEvents(fresh = false) {
+  if (fresh) eventsCache.promise = null;
   if (!eventsCache.promise) {
     eventsCache.promise = fetch("data/events.json", { cache: "no-store" })
       .then((res) => (res.ok ? res.json() : { events: [] }))
@@ -1116,6 +1134,8 @@ function loadEvents() {
   }
   return eventsCache.promise;
 }
+
+
 
 // ---------------------------------------------------------------------------
 // Difficulty: how hard is it to get into this showing?
@@ -1126,13 +1146,23 @@ function loadEvents() {
 // venue with five claims should not outrank a venue with eighty.
 // ---------------------------------------------------------------------------
 
-const diff = { model: null };
+const diff = { model: null, supply: null };
 
-async function initDemand() {
+async function initDemand(fresh = false) {
   try {
-    diff.model = buildDemand(await loadEvents(), state.index.sessions);
+    const [events, history] = await Promise.all([
+      loadEvents(fresh),
+      loadHistory(fresh),
+    ]);
+    diff.model = buildDemand(events, state.index.sessions);
+    diff.supply = buildSupply(
+      history,
+      state.index.sessions,
+      Date.parse(state.index.generatedAt) || Date.now(),
+    );
   } catch {
     diff.model = null;
+    diff.supply = null;
   }
 }
 
@@ -1203,6 +1233,114 @@ function buildDemand(tape, sessions) {
   }
 
   return { global, theatre: th, session: sess };
+}
+
+// ---------------------------------------------------------------------------
+// Live supply model: how much of each date / venue is already gone
+//
+// history.json is a sparse delta tape. Replaying it to a cutoff gives the
+// good-seat count for every session at that moment, which is enough to measure
+// 24-hour sales pace. Fill is measured from the current index, so added or
+// withdrawn screenings change the denominator immediately.
+// ---------------------------------------------------------------------------
+
+function clamp01(v) {
+  return Math.max(0, Math.min(1, v));
+}
+
+function replayGood(history, cutoffMs) {
+  const out = new Map();
+  for (const [id, v] of Object.entries(history?.base ?? {})) {
+    const n = Number(v);
+    if (Number.isFinite(n)) out.set(String(id), n);
+  }
+  for (const smp of history?.samples ?? []) {
+    const t = Date.parse(smp?.t ?? "");
+    if (!Number.isFinite(t) || t > cutoffMs) break;
+    for (const [id, v] of Object.entries(smp?.d ?? {})) {
+      const n = Number(v);
+      if (Number.isFinite(n)) out.set(String(id), n);
+    }
+  }
+  return out;
+}
+
+function supplyBucket(map, key, good, capacity, sold) {
+  let b = map.get(key);
+  if (!b) map.set(key, (b = { good: 0, capacity: 0, sold: 0, showings: 0 }));
+  b.good += good;
+  b.capacity += capacity;
+  b.sold += sold;
+  b.showings++;
+}
+
+function fillDemand(b) {
+  const fill = b.capacity ? 1 - b.good / b.capacity : 0;
+  const pace = b.capacity ? b.sold / b.capacity : 0;
+  return {
+    fill,
+    pace,
+    value: clamp01(
+      (fill - FILL_FLOOR) / FILL_SPAN +
+        Math.min(PACE_CAP, Math.max(0, pace) * PACE_SCALE),
+    ),
+  };
+}
+
+function buildSupply(history, sessions, nowMs) {
+  const before = replayGood(history, nowMs - 24 * 3600 * 1000);
+  const dates = new Map();
+  const venues = new Map();
+
+  for (const s of sessions) {
+    const c = s.counts;
+    if (!c) continue;
+    const capacity = Math.max((c.total ?? 0) - (c.filtered ?? 0), 0);
+    if (!capacity) continue;
+
+    const rawGood = Number(c.goodSeats);
+    const good = Math.max(0, Math.min(Number.isFinite(rawGood) ? rawGood : 0, capacity));
+    const id = String(s.id);
+    const had = before.has(id) ? Number(before.get(id)) : null;
+    const sold = Number.isFinite(had) ? Math.max(0, had - good) : 0;
+
+    supplyBucket(dates, s.date, good, capacity, sold);
+    supplyBucket(venues, `${s.date}|${s.theatreId}`, good, capacity, sold);
+  }
+
+  const dateDemand = new Map();
+  for (const [date, b] of dates) {
+    const { fill, pace, value } = fillDemand(b);
+    const prior = (DAY_PRIOR[date] ?? 14) / DAY_POINTS;
+    // Live inventory leads; the old hand-tuned shape only anchors the edge.
+    const demand = clamp01(OBSERVED_WEIGHT * value + (1 - OBSERVED_WEIGHT) * prior);
+    dateDemand.set(date, { ...b, fill, pace, demand });
+  }
+
+  const venueDemand = new Map();
+  for (const [key, b] of venues) {
+    const { fill, pace, value } = fillDemand(b);
+    const date = key.slice(0, 10);
+    const d = dateDemand.get(date)?.demand ?? (DAY_PRIOR[date] ?? 14) / DAY_POINTS;
+    const demand = clamp01(VENUE_WEIGHT * value + (1 - VENUE_WEIGHT) * d);
+    venueDemand.set(key, { ...b, fill, pace, demand });
+  }
+
+  return { at: nowMs, dates: dateDemand, venues: venueDemand };
+}
+
+function venueSupply(s) {
+  const v = diff.supply?.venues.get(`${s.date}|${s.theatreId}`);
+  if (!v || v.showings < VENUE_MIN_SHOWINGS || v.capacity < VENUE_MIN_CAPACITY) return null;
+  return v;
+}
+
+function dayPointsFor(s) {
+  const v = venueSupply(s);
+  if (v) return DAY_POINTS * v.demand;
+  const d = diff.supply?.dates.get(s.date);
+  if (d) return DAY_POINTS * d.demand;
+  return DAY_PRIOR[s.date] ?? 14;
 }
 
 function kmFromCore(theatreId) {
@@ -1300,7 +1438,7 @@ function turnoverPoints(s) {
 
 function difficultyOf(s, party = state.party) {
   if (!s.counts || !s.counts.total) return null;
-  const day = DAY_WEIGHT[s.date] ?? 14;
+  const day = dayPointsFor(s);
   const time = timePoints(s.start);
   const fmt = formatPoints(s);
   const loc = locationPoints(s);
@@ -1324,12 +1462,20 @@ function difficultyDetail(s, party = state.party) {
 
   const c = s.counts;
   const goodCap = Math.max(c.total - c.filtered, 1);
-  bits.push(`${Math.round(100 * (1 - goodSeatsFor(s, party) / goodCap))}% of good seats gone`);
+  bits.push(`${Math.round(100 * (1 - goodSeatsFor(s, party) / goodCap))}% of room gone`);
+
+  const supply = venueSupply(s) ?? diff.supply?.dates.get(s.date);
+  if (supply) {
+    const pace = supply.sold > 0 ? ` · ${supply.sold} sold/24h` : "";
+    bits.push(
+      `${Math.round(supply.fill * 100)}% of ${venueSupply(s) ? "venue" : "date"} gone${pace}`,
+    );
+  }
 
   const t = diff.model?.theatre.get(String(s.theatreId));
   if (t) bits.push(`seats go in ~${Math.round(t.dwell)} min here`);
 
-  return `${d.band} ${d.score}${party > 1 ? ` for ${party}` : ""} · ${bits.slice(0, 5).join(" · ")}`;
+  return `${d.band} ${d.score}${party > 1 ? ` for ${party}` : ""} · ${bits.slice(0, 6).join(" · ")}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -1803,6 +1949,12 @@ function statusWord(status) {
 function closeMap() {
   $("#modal").hidden = true;
   document.body.style.overflow = "";
+  // A refresh can land while the seat map is open; defer the list rebuild
+  // until the modal is gone so the open panel is not yanked away.
+  if (live.pendingRender) {
+    live.pendingRender = false;
+    render();
+  }
 }
 
 $$("[data-close]").forEach((el) => el.addEventListener("click", closeMap));
@@ -1821,7 +1973,11 @@ document.addEventListener("keydown", (e) => {
 
 const history = { data: null, promise: null };
 
-function loadHistory() {
+function loadHistory(fresh = false) {
+  if (fresh) {
+    history.promise = null;
+    history.data = null;
+  }
   if (!history.promise) {
     history.promise = fetch("data/history.json", { cache: "no-store" })
       .then((res) => (res.ok ? res.json() : null))
@@ -2520,6 +2676,96 @@ function esc(v) {
   return String(v).replace(/[&<>"']/g, (c) =>
     ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c],
   );
+}
+
+// ---------------------------------------------------------------------------
+// Live refresh — poll while the tab is visible, re-render only on change
+// ---------------------------------------------------------------------------
+
+const live = {
+  timer: null,
+  etag: null,
+  lastModified: null,
+  busy: false,
+  pendingRender: false,
+};
+
+function startLivePolling() {
+  if (!live.timer) live.timer = setInterval(pollLive, LIVE_POLL_MS);
+}
+
+function stopLivePolling() {
+  if (live.timer) {
+    clearInterval(live.timer);
+    live.timer = null;
+  }
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) {
+    stopLivePolling();
+    return;
+  }
+  startLivePolling();
+  pollLive();
+});
+
+async function pollLive() {
+  if (live.busy || document.hidden || !state.index) return;
+  live.busy = true;
+  try {
+    const headers = {};
+    if (live.etag) headers["If-None-Match"] = live.etag;
+    else if (live.lastModified) headers["If-Modified-Since"] = live.lastModified;
+
+    const res = await fetch("data/index.json", { cache: "no-store", headers });
+    if (res.status === 304) return;
+    if (!res.ok) return;
+
+    live.etag = res.headers.get("etag");
+    live.lastModified = res.headers.get("last-modified");
+    const next = await res.json();
+    if (!next?.sessions || next.generatedAt === state.index.generatedAt) return;
+    await applyLiveIndex(next);
+  } catch {
+    /* keep the current snapshot */
+  } finally {
+    live.busy = false;
+  }
+}
+
+async function applyLiveIndex(next) {
+  const scrollY = window.scrollY;
+  const modalOpen = !$("#modal").hidden;
+  const hadRuns = Boolean(state.runsReady);
+
+  state.index = next;
+  if (!next.dates.includes(state.date)) {
+    state.date = next.dates.includes(next.film?.opens) ? next.film.opens : next.dates[0];
+  }
+
+  const runsReady = next.sessions.some((s) => Array.isArray(s.counts?.runs));
+  state.runsReady = runsReady;
+  if (!runsReady) state.party = 1;
+
+  await initDemand(true);
+
+  renderStamp();
+  renderDateStrip();
+  renderHideChips();
+  updateFilterCount();
+  if (hadRuns !== runsReady) {
+    renderPartyChips();
+    syncPartyCopy();
+  }
+
+  if (modalOpen) {
+    live.pendingRender = true;
+    return;
+  }
+
+  render();
+  window.scrollTo(0, scrollY);
 }
 
 boot();
