@@ -141,6 +141,7 @@ code {
 
 .day {
   flex: 0 0 auto;
+  position: relative;
   background: var(--panel);
   border: 1px solid var(--line);
   color: var(--text);
@@ -151,6 +152,19 @@ code {
   min-width: 92px;
   transition: border-color .15s, background .15s;
 }
+
+/* A date with showings first seen in the last 12 hours. */
+.day.has-new::after {
+  content: "";
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--gold);
+}
+.day[aria-pressed="true"].has-new::after { background: var(--accent-ink); }
 
 .day:hover { border-color: #33503f; }
 
@@ -373,6 +387,18 @@ main {
   background: rgba(201, 162, 39, .16);
   color: var(--accent);
   border: 1px solid rgba(201, 162, 39, .42);
+  margin-left: 6px;
+  vertical-align: 1px;
+}
+.badge-new {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: .05em;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: var(--gold);
+  color: #17130A;
+  border: 1px solid var(--gold);
   margin-left: 6px;
   vertical-align: 1px;
 }

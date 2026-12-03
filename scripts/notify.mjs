@@ -20,6 +20,9 @@
 //      baseline reset only — a count going 0 -> N after a failure is not a jump.
 //   5. Body capped well under ntfy's 4096-byte limit (over it, the message
 //      silently becomes an attachment).
+//   6. "New" is an identity question, not a snapshot question. fetch.mjs stamps
+//      firstSeen once and keeps it in seen.json, so a screening that flickers
+//      out of the API for a poll does not alert again when it returns.
 
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -45,7 +48,7 @@ const DEFAULT_CONFIG = {
 
 const STALE_AFTER_MIN = 30; // daytime runs every 3–5 min, nights every ~15: 30 = 6+ missed
 const MAX_BODY = 3500;      // ntfy hard cap is 4096 bytes
-const MAX_NEW_LINES = 6;
+const MAX_NEW_LINES = 10;   // showing lines under the per-date NEW headers
 const MAX_JUMP_LINES = 8;
 const MAX_SEAT_LABELS = 6;  // labels per jump line; "+N" covers the rest
 
@@ -182,6 +185,10 @@ async function main() {
   const news = [];
   const jumps = [];
   const prevSessions = prev.sessions ?? {};
+  // Timestamp this snapshot was taken. fetch.mjs stamps `firstSeen` with it for
+  // a session it has never seen before, so identity survives an API flicker:
+  // a screening that drops out of one poll and returns is not new again.
+  const runMs = Date.parse(index.generatedAt);
 
   for (const s of scope) {
     if (isExcluded(s)) continue;                 // never alerts; baseline still records it
@@ -190,7 +197,9 @@ async function main() {
     const had = Object.prototype.hasOwnProperty.call(prevSessions, s.id);
 
     if (!had) {
-      news.push(s);                              // showtime not seen in any earlier run
+      const first = Date.parse(s.firstSeen ?? "");
+      // Older indexes carry no firstSeen — fall back to snapshot membership.
+      if (!Number.isFinite(first) || first === runMs) news.push(s);
       continue;
     }
     if (cur == null || prevSessions[s.id] == null) continue; // unknown on either side — baseline only
@@ -212,7 +221,6 @@ async function main() {
   // stamps appearedMs with index.generatedAt, so an exact match is the safe
   // join: a stale events.json (fetch crashed, index unchanged) matches nothing
   // and the lines simply go out without seat labels.
-  const runMs = Date.parse(index.generatedAt);
   const opened = new Map(); // sessionId -> { labels: string[], total: number }
   for (const e of events?.events ?? []) {
     if (e[3] !== runMs) continue;
@@ -242,23 +250,40 @@ async function main() {
   // --- Build ONE batched message. ---
   const prioDates = new Set(cfg.priorityDates ?? []);
   const lines = [];
-  let urgent = false;
+  let urgent =
+    news.some((s) => prioDates.has(s.date)) ||
+    jumps.some((j) => prioDates.has(j.s.date));
 
-  for (const s of news.slice(0, MAX_NEW_LINES)) {
-    if (prioDates.has(s.date)) urgent = true;
-    const good = s.counts?.goodSeats;
-    lines.push(
-      `NEW · ${fmtDay(s.date)} · ${shortName(s.theatreName)} · ${fmtTime(s.start)} · ${s.auditorium}` +
-      (good == null ? "" : ` · ${good} good seat${good === 1 ? "" : "s"}`) +
-      pairNote(s),
-    );
+  // Group new screenings under their date. A schedule drop (Cineplex publishing
+  // a whole day, or adding a late show to several venues) reads as one block
+  // instead of a flat list of near-identical lines.
+  const newsByDate = new Map();
+  for (const s of news) {
+    if (!newsByDate.has(s.date)) newsByDate.set(s.date, []);
+    newsByDate.get(s.date).push(s);
   }
-  if (news.length > MAX_NEW_LINES) {
-    lines.push(`…and ${news.length - MAX_NEW_LINES} more new showtimes`);
+
+  let newShown = 0;
+  for (const [date, list] of [...newsByDate.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
+    if (newShown >= MAX_NEW_LINES) break;
+    lines.push(`NEW · ${fmtDay(date)}`);
+    for (const s of list) {
+      if (newShown >= MAX_NEW_LINES) break;
+      const good = s.counts?.goodSeats;
+      lines.push(
+        `  · ${fmtTime(s.start)} · ${shortName(s.theatreName)} · ${s.auditorium}` +
+        (good == null ? "" : ` · ${good} good seat${good === 1 ? "" : "s"}`) +
+        pairNote(s),
+      );
+      newShown++;
+    }
+  }
+  const newsHidden = news.length - newShown;
+  if (newsHidden > 0) {
+    lines.push(`…and ${newsHidden} more new screening${newsHidden === 1 ? "" : "s"}`);
   }
 
   for (const j of jumps.slice(0, MAX_JUMP_LINES)) {
-    if (prioDates.has(j.s.date)) urgent = true;
     lines.push(
       `+${j.delta} seats · ${fmtDay(j.s.date)} · ${shortName(j.s.theatreName)} · ` +
       `${fmtTime(j.s.start)} · ${j.s.auditorium} (${j.before} → ${j.cur})` +
@@ -271,8 +296,10 @@ async function main() {
   }
 
   const count = news.length + jumps.length;
-  let body =
-    `Doomsday: ${count} seat change${count === 1 ? "" : "s"}\n\n${lines.join("\n")}`;
+  const parts = [];
+  if (news.length) parts.push(`${news.length} new screening${news.length === 1 ? "" : "s"}`);
+  if (jumps.length) parts.push(`${jumps.length} seat jump${jumps.length === 1 ? "" : "s"}`);
+  let body = `Doomsday: ${parts.join(" · ")}\n\n${lines.join("\n")}`;
 
   if (Buffer.byteLength(body, "utf8") > MAX_BODY) {
     body = body.slice(0, MAX_BODY - 60) + "\n…(truncated — see the site for the rest)";

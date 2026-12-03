@@ -7,6 +7,7 @@
 //   public/data/history.json        good-seat time series (sparse deltas)
 //   public/data/seatstate.json      good-available seat ids per session (ledger baseline)
 //   public/data/events.json         seat ledger: when a good seat appeared / was taken
+//   public/data/seen.json           session id -> first/last seen (identity ledger)
 //
 // Cache:
 //   cache/layouts/{theatreId}__{auditorium}.json   seat-layout, byte-identical per auditorium
@@ -22,7 +23,26 @@ const SEATS_DIR = path.join(PUBLIC_DATA, "seats");
 const HISTORY_FILE = path.join(PUBLIC_DATA, "history.json");
 const SEATSTATE_FILE = path.join(PUBLIC_DATA, "seatstate.json");
 const EVENTS_FILE = path.join(PUBLIC_DATA, "events.json");
+const SEEN_FILE = path.join(PUBLIC_DATA, "seen.json");
 const LAYOUT_CACHE = path.join(ROOT, "cache", "layouts");
+
+// How long a session id is remembered after it was last seen. Cineplex' API
+// sometimes returns an incomplete showtime list for one poll (a theatre's whole
+// day vanishes, then returns minutes later). Identity has to outlive a single
+// snapshot or the same screening alerts twice: once when it appears, once when
+// it comes back. A week is far beyond any such flicker.
+// When this code first runs there is no seen.json, only the previous index. We
+// know those sessions are not new, but not how old they are. Treat them as
+// ancient: the alternative — using the previous snapshot's timestamp — badges
+// every screening on the site as NEW for the first twelve hours.
+const UNKNOWN_FIRST_SEEN = 0;
+
+// How long a session id is remembered after it was last seen. Cineplex' API
+// sometimes returns an incomplete showtime list for one poll (a theatre's whole
+// day vanishes, then returns minutes later). Identity has to outlive a single
+// snapshot or the same screening alerts twice: once when it appears, once when
+// it comes back. A week is far beyond any such flicker.
+const SEEN_MAX_AGE_DAYS = 7;
 
 // Safety cap only — 30,000 samples is ~5 months at a 5-minute daytime cadence
 // with 15-minute nights. The opening-week window produces well under 10,000.
@@ -129,6 +149,29 @@ async function pool(items, limit, worker) {
 }
 
 // ---------------------------------------------------------------------------
+// Previous run — index + identity ledger
+// ---------------------------------------------------------------------------
+
+async function readJsonOrNull(file) {
+  try {
+    return JSON.parse(await readFile(file, "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+// `firstSeen` has to outlive a single snapshot. Cineplex' showtime API
+// occasionally returns a partial day and restores it a few minutes later; if
+// identity lived only in index.json the same screening would be "new" twice.
+async function loadSeen() {
+  const parsed = await readJsonOrNull(SEEN_FILE);
+  if (parsed && parsed.v === 1 && parsed.sessions && typeof parsed.sessions === "object") {
+    return parsed;
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------------------
 // Step 1 — showtimes
 // ---------------------------------------------------------------------------
 
@@ -154,9 +197,13 @@ async function fetchShowtimes() {
   const bySession = new Map();
   let rawRows = 0;
   let failed = 0;
+  const failedJobs = [];
 
-  for (const { theatreId, data, failed: isFailed } of rows) {
-    if (isFailed) failed++;
+  for (const { theatreId, date, data, failed: isFailed } of rows) {
+    if (isFailed) {
+      failed++;
+      failedJobs.push({ theatreId, date });
+    }
     if (!data) continue;
 
     for (const location of data) {
@@ -220,6 +267,7 @@ async function fetchShowtimes() {
     theatreNames,
     rawRows,
     failedRequests: failed,
+    failedJobs,
   };
 }
 
@@ -431,8 +479,11 @@ function bookingUrl(session) {
 // ---------------------------------------------------------------------------
 
 async function main() {
+  const generatedAt = new Date().toISOString();
+  const runMs = Date.parse(generatedAt);
+
   console.log("Fetching showtimes…");
-  const { sessions, theatreNames, rawRows, failedRequests } = await fetchShowtimes();
+  const { sessions, theatreNames, rawRows, failedRequests, failedJobs } = await fetchShowtimes();
   console.log(
     `  ${rawRows} raw rows -> ${sessions.length} unique sessions (${failedRequests} failed requests)`,
   );
@@ -440,6 +491,37 @@ async function main() {
   if (sessions.length === 0) {
     console.error("No sessions found. Aborting without writing output.");
     process.exit(1);
+  }
+
+  // A failed showtime request for one (theatre, date) must not erase that day.
+  // Dumping the previous snapshot of those sessions back in keeps the site whole
+  // and stops the next healthy poll from announcing them all as new screenings.
+  const prevIndex = await readJsonOrNull(path.join(PUBLIC_DATA, "index.json"));
+  const carried = [];
+  if (failedJobs.length && Array.isArray(prevIndex?.sessions)) {
+    const freshKeys = new Set(sessions.map((s) => `${s.theatreId}|${s.date}`));
+    const seenCarried = new Set();
+    for (const job of failedJobs) {
+      const key = `${job.theatreId}|${job.date}`;
+      if (freshKeys.has(key)) continue; // another job covered this day
+      for (const s of prevIndex.sessions) {
+        if (String(s.theatreId) !== String(job.theatreId) || s.date !== job.date) continue;
+        if (seenCarried.has(String(s.id))) continue;
+        seenCarried.add(String(s.id));
+        carried.push(s);
+      }
+    }
+    if (carried.length) {
+      console.warn(
+        `  carried forward ${carried.length} sessions from ${failedJobs.length} failed theatre-day(s)`,
+      );
+      // Keep venue names when a whole theatre failed to answer.
+      for (const s of carried) {
+        if (!theatreNames.has(s.theatreId) && s.theatreName) {
+          theatreNames.set(s.theatreId, s.theatreName);
+        }
+      }
+    }
   }
 
   const cache = await loadLayoutCache();
@@ -565,6 +647,47 @@ async function main() {
     }
   }
 
+  // Carried-forward sessions keep their previous rendering verbatim. Their seat
+  // files have to stay on disk, so register them before the cleanup below.
+  for (const s of carried) {
+    indexSessions.push(s);
+    if (s.hasSeatMap) seatFiles.add(`${s.id}.json`);
+  }
+
+  // Identity: stamp the poll that first saw each session. Existing ids inherit
+  // their timestamp from seen.json (or, on the very first run of this code, from
+  // the previous index), so migrating does not announce 400 old screenings as
+  // new. Ids missing everywhere are genuinely new this run.
+  const seen = await loadSeen();
+  const prevById = new Map((prevIndex?.sessions ?? []).map((s) => [String(s.id), s]));
+  const seenSessions = { ...(seen?.sessions ?? {}) };
+
+  for (const s of indexSessions) {
+    const id = String(s.id);
+    let first = seenSessions[id]?.[0];
+    if (!Number.isFinite(first)) {
+      const prev = prevById.get(id);
+      const inherited = Date.parse(prev?.firstSeen ?? "");
+      first = Number.isFinite(inherited)
+        ? inherited
+        : prev
+          ? UNKNOWN_FIRST_SEEN
+          : runMs;
+    }
+    s.firstSeen = new Date(first).toISOString();
+    seenSessions[id] = [first, runMs];
+  }
+
+  // Keep recently vanished ids for a week so a screening that flickers out of
+  // the API and returns is not treated as new twice.
+  for (const [id, v] of Object.entries(seenSessions)) {
+    if (!Array.isArray(v) || !Number.isFinite(v[0]) || !Number.isFinite(v[1])) {
+      delete seenSessions[id];
+    } else if (runMs - v[1] > SEEN_MAX_AGE_DAYS * 86400000) {
+      delete seenSessions[id];
+    }
+  }
+
   // Remove seat files for sessions that no longer exist.
   if (existsSync(SEATS_DIR)) {
     for (const file of await readdir(SEATS_DIR)) {
@@ -579,7 +702,7 @@ async function main() {
   );
 
   const index = {
-    generatedAt: new Date().toISOString(),
+    generatedAt,
     film: FILM,
     dates: DATES,
     theatres: THEATRES.map((id) => ({
@@ -591,6 +714,7 @@ async function main() {
       rawRows,
       uniqueSessions: sessions.length,
       withSeatMap: indexSessions.filter((s) => s.hasSeatMap).length,
+      carriedForward: carried.length,
       auditoria: firstSessionByAuditorium.size,
       failedShowtimeRequests: failedRequests,
       failedAvailabilityRequests: availFailed,
@@ -600,6 +724,7 @@ async function main() {
 
   await mkdir(PUBLIC_DATA, { recursive: true });
   await writeFile(path.join(PUBLIC_DATA, "index.json"), JSON.stringify(index, null, 2));
+  await writeFile(SEEN_FILE, `${JSON.stringify({ v: 1, at: generatedAt, sessions: seenSessions })}\n`);
 
   // History is best-effort: a failure here must never fail the data job.
   let historyStats = null;
@@ -623,6 +748,7 @@ async function main() {
   console.log(`  seat files:      ${seatFiles.size}`);
   console.log(`  auditoria:       ${index.stats.auditoria}`);
   console.log(`  failed:          ${failedRequests} showtimes, ${availFailed} availability`);
+  if (carried.length) console.log(`  carried forward: ${carried.length} sessions`);
 
   const totalGood = index.sessions.reduce((n, s) => n + (s.counts?.goodSeats ?? 0), 0);
   console.log(`  good seats now:  ${totalGood}`);

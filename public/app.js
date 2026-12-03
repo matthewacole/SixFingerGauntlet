@@ -20,6 +20,11 @@ const LS_HIDDEN = "doomsday.hiddenFormats";
 const LS_PARTY = "doomsday.party";
 const PARTY_SIZES = [1, 2, 3, 4];
 
+// How long a screening wears the NEW badge after fetch.mjs first saw it. Long
+// enough to catch a schedule drop on your next visit, short enough that the
+// label still means something.
+const NEW_WINDOW_MS = 12 * 3600 * 1000;
+
 // Fallback if alert-config.json can't be loaded.
 const DEFAULT_ALERT = {
   enabled: true,
@@ -887,11 +892,13 @@ function renderDateStrip() {
     const d = new Date(`${iso}T12:00:00`);
     const isPreview = iso === state.index.film.preview;
     const isOpening = iso === state.index.film.opens;
+    const hasNew = state.index.sessions.some((s) => s.date === iso && isNewSession(s));
 
     const btn = document.createElement("button");
-    btn.className = "day";
+    btn.className = hasNew ? "day has-new" : "day";
     btn.type = "button";
     btn.setAttribute("aria-pressed", String(iso === state.date));
+    if (hasNew) btn.title = "New screenings added in the last 12 hours";
     btn.innerHTML = `
       <span class="dow">${DOW[d.getDay()]}</span>
       <span class="dnum">${d.getDate()}</span>
@@ -1511,6 +1518,15 @@ function diffBar(score) {
     .join("")}</span>`;
 }
 
+// Sessions carry the poll that first saw them (fetch.mjs / seen.json). Missing
+// field = an older snapshot: no badge rather than a false one.
+function isNewSession(x) {
+  const t = Date.parse(x.firstSeen ?? "");
+  if (!Number.isFinite(t)) return false;
+  const age = Date.now() - t;
+  return age >= -60000 && age <= NEW_WINDOW_MS;
+}
+
 function rowHtml(x) {
   const c = x.counts;
   const good = goodSeatsFor(x);
@@ -1563,6 +1579,7 @@ function rowHtml(x) {
           ${esc(x.auditorium)}
           ${x.isVip ? '<span class="badge-vip">19+</span>' : ""}
           ${x.isPreview ? '<span class="badge-prev">PREVIEW</span>' : ""}
+          ${isNewSession(x) ? '<span class="badge-new">NEW</span>' : ""}
         </div>
         <div class="fmt">${tags}</div>
         ${diffHtml}
