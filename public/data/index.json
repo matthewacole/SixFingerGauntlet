@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-03T10:05:22.653Z",
+  "generatedAt": "2026-12-03T10:19:22.034Z",
   "film": {
     "id": 34362,
     "slug": "avengers-doomsday",
@@ -343,9 +343,9 @@
       "hasSeatMap": true,
       "counts": {
         "total": 287,
-        "open": 65,
+        "open": 64,
         "filtered": 80,
-        "openFiltered": 65,
+        "openFiltered": 64,
         "broken": 1,
         "goodSeats": 0
       },
@@ -1598,11 +1598,16 @@
       "order": 6,
       "isVip": true,
       "isSoldOut": false,
-      "hasSeatMap": false,
-      "rawSeatsRemaining": 2,
-      "counts": null,
-      "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=310752&VistaHOCategoryCode=0000000001&LocationId=7400&IsSeriesShowtime=False&utm_medium=showtimesapi",
-      "error": "HTTP 500 for https://apis.cineplex.com/prod/ticketing/api/v1/theatre/7400/showtime/310752/seat-availability"
+      "hasSeatMap": true,
+      "counts": {
+        "total": 70,
+        "open": 4,
+        "filtered": 4,
+        "openFiltered": 4,
+        "broken": 4,
+        "goodSeats": 0
+      },
+      "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=310752&VistaHOCategoryCode=0000000001&LocationId=7400&IsSeriesShowtime=False&utm_medium=showtimesapi"
     },
     {
       "id": "309831",
@@ -2325,11 +2330,11 @@
       "hasSeatMap": true,
       "counts": {
         "total": 438,
-        "open": 124,
+        "open": 123,
         "filtered": 140,
         "openFiltered": 123,
         "broken": 0,
-        "goodSeats": 1
+        "goodSeats": 0
       },
       "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=179621&VistaHOCategoryCode=0000000004&LocationId=7298&IsSeriesShowtime=False&utm_medium=showtimesapi"
     },
@@ -8490,11 +8495,16 @@
       "order": 4,
       "isVip": false,
       "isSoldOut": false,
-      "hasSeatMap": false,
-      "rawSeatsRemaining": 278,
-      "counts": null,
-      "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=452070&VistaHOCategoryCode=0000000004&LocationId=7402&IsSeriesShowtime=False&utm_medium=showtimesapi",
-      "error": "HTTP 500 for https://apis.cineplex.com/prod/ticketing/api/v1/theatre/7402/showtime/452070/seat-availability"
+      "hasSeatMap": true,
+      "counts": {
+        "total": 480,
+        "open": 291,
+        "filtered": 53,
+        "openFiltered": 53,
+        "broken": 2,
+        "goodSeats": 238
+      },
+      "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=452070&VistaHOCategoryCode=0000000004&LocationId=7402&IsSeriesShowtime=False&utm_medium=showtimesapi"
     },
     {
       "id": "298318",
@@ -9055,11 +9065,16 @@
       "order": 4,
       "isVip": false,
       "isSoldOut": false,
-      "hasSeatMap": false,
-      "rawSeatsRemaining": 205,
-      "counts": null,
-      "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=452071&VistaHOCategoryCode=0000000004&LocationId=7402&IsSeriesShowtime=False&utm_medium=showtimesapi",
-      "error": "HTTP 500 for https://apis.cineplex.com/prod/ticketing/api/v1/theatre/7402/showtime/452071/seat-availability"
+      "hasSeatMap": true,
+      "counts": {
+        "total": 480,
+        "open": 217,
+        "filtered": 53,
+        "openFiltered": 53,
+        "broken": 2,
+        "goodSeats": 164
+      },
+      "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=452071&VistaHOCategoryCode=0000000004&LocationId=7402&IsSeriesShowtime=False&utm_medium=showtimesapi"
     },
     {
       "id": "298319",
@@ -10168,10 +10183,10 @@
   "stats": {
     "rawRows": 481,
     "uniqueSessions": 387,
-    "withSeatMap": 384,
+    "withSeatMap": 387,
     "auditoria": 23,
     "failedShowtimeRequests": 0,
-    "failedAvailabilityRequests": 3,
+    "failedAvailabilityRequests": 0,
     "layoutFailures": []
   }
 }
