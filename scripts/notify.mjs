@@ -23,6 +23,9 @@
 //   6. "New" is an identity question, not a snapshot question. fetch.mjs stamps
 //      firstSeen once and keeps it in seen.json, so a screening that flickers
 //      out of the API for a poll does not alert again when it returns.
+//   7. A disappearance needs two consecutive misses before it is announced.
+//      Cineplex drops and restores single showings within minutes; calling that
+//      a cancellation would fire "removed" and then "new" for the same seat.
 
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -49,8 +52,14 @@ const DEFAULT_CONFIG = {
 const STALE_AFTER_MIN = 30; // daytime runs every 3–5 min, nights every ~15: 30 = 6+ missed
 const MAX_BODY = 3500;      // ntfy hard cap is 4096 bytes
 const MAX_NEW_LINES = 10;   // showing lines under the per-date NEW headers
+const MAX_REMOVED_LINES = 6;
 const MAX_JUMP_LINES = 8;
 const MAX_SEAT_LABELS = 6;  // labels per jump line; "+N" covers the rest
+
+// Consecutive polls a session must be absent before it counts as removed.
+const REMOVED_AFTER_MISSES = 2;
+// A successful-but-empty API response must not announce a theatre closing.
+const REMOVED_MASS_CAP = 30;
 
 const DOW = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
@@ -100,17 +109,47 @@ function shortName(name) {
     .trim();
 }
 
+// Compact per-session facts kept for one reason: once a screening disappears,
+// no index row is left to describe it. The REMOVED line is built from the last
+// snapshot that still had it.
+function sessionMeta(s) {
+  return [
+    s.date ?? null,
+    Number(s.theatreId) || null,
+    s.theatreName ?? "",
+    s.start ?? null,
+    s.auditorium ?? "",
+    Array.isArray(s.experienceTypes) ? s.experienceTypes : [],
+    // Last known good-seat count. `sessions` drops the id the moment it
+    // disappears, so the count has to travel with the metadata.
+    s.counts?.goodSeats ?? null,
+  ];
+}
+
 // Snapshot of every session in the index — the next run's comparison baseline.
-function buildBaseline(index, dataStale) {
+// `missing` counts consecutive polls a session has been absent; `meta` carries
+// enough detail to announce one, including for ids still mid-countdown (they no
+// longer appear in `sessions`, so their facts are inherited from the last run).
+function buildBaseline(index, dataStale, prev, missing = {}) {
   const sessions = {};
+  const meta = {};
   for (const s of index.sessions ?? []) {
-    sessions[s.id] = s.counts?.goodSeats ?? null;
+    const id = String(s.id);
+    sessions[id] = s.counts?.goodSeats ?? null;
+    meta[id] = sessionMeta(s);
+  }
+  for (const id of Object.keys(missing)) {
+    if (meta[id]) continue;
+    const inherited = prev?.meta?.[id];
+    if (Array.isArray(inherited)) meta[id] = inherited;
   }
   return {
     generatedAt: index.generatedAt ?? null,
     dataStale,
     committedAt: new Date().toISOString(),
     sessions,
+    meta,
+    missing,
   };
 }
 
@@ -184,7 +223,9 @@ async function main() {
 
   const news = [];
   const jumps = [];
+  const removed = [];
   const prevSessions = prev.sessions ?? {};
+  const prevMeta = prev.meta ?? {};
   // Timestamp this snapshot was taken. fetch.mjs stamps `firstSeen` with it for
   // a session it has never seen before, so identity survives an API flicker:
   // a screening that drops out of one poll and returns is not new again.
@@ -210,10 +251,70 @@ async function main() {
     }
   }
 
+  // --- Disappearances. ---
+  // Every id in the last snapshot but not in this one gets a strike. Two
+  // strikes = gone. The counter lives in the baseline so a one-poll API flicker
+  // (a showing vanishes, then returns minutes later) never becomes a false
+  // "removed" followed by a false "new".
+  const currentIds = new Set((index.sessions ?? []).map((s) => String(s.id)));
+  const missing = {};
+  for (const [id, n] of Object.entries(prev.missing ?? {})) {
+    if (currentIds.has(id)) continue;            // returned — forget it
+    missing[id] = (Number.isFinite(n) ? n : 0) + 1;
+  }
+  for (const id of Object.keys(prevSessions)) {
+    if (currentIds.has(id) || Object.prototype.hasOwnProperty.call(missing, id)) continue;
+    missing[id] = 1;
+  }
+
+  for (const [id, strikes] of Object.entries(missing)) {
+    if (strikes < REMOVED_AFTER_MISSES) continue;
+    // Handled either way — announced below, or deliberately ignored. Stop
+    // counting it, or it would be re-announced on every later poll.
+    delete missing[id];
+
+    const m = prevMeta[id];
+    if (!Array.isArray(m)) continue;             // legacy baseline — no details to report
+    const [date, theatreId, theatreName, start, auditorium, types, lastGood] = m;
+    if (!wantTheatres.has(Number(theatreId)) || !wantDates.has(date)) continue;
+    if (avoid.some((f) => (types ?? []).some((t) => String(t).toLowerCase() === f))) continue;
+
+    // A showtime that already started is not a cancellation — Cineplex simply
+    // stops listing finished shows, which would otherwise alert every evening.
+    const startMs = Date.parse(start ?? "");
+    if (!Number.isFinite(startMs) || startMs <= Date.now()) continue;
+
+    removed.push({
+      id,
+      date,
+      theatreId,
+      theatreName,
+      start,
+      auditorium,
+      good: lastGood ?? prevSessions[id] ?? null,
+    });
+  }
+
+  if (removed.length > REMOVED_MASS_CAP) {
+    log(
+      `suppressed ${removed.length} removals (> ${REMOVED_MASS_CAP}) — looks like an API outage, not cancellations`,
+    );
+    removed.length = 0;
+  }
+
+  // Baseline for the write paths below: current sessions, the advanced strike
+  // counters, and metadata inherited for anything still mid-countdown.
+  const nextBaseline = buildBaseline(index, dataStale, prev, missing);
+
   // No triggers: commit the new baseline quietly.
-  if (news.length === 0 && jumps.length === 0) {
-    await writeJson(STATE_PATH, baseline);
-    log("no triggers");
+  if (news.length === 0 && removed.length === 0 && jumps.length === 0) {
+    await writeJson(STATE_PATH, nextBaseline);
+    const pending = Object.keys(missing).length;
+    log(
+      pending
+        ? `no triggers — ${pending} disappearance${pending === 1 ? "" : "s"} pending a second miss`
+        : "no triggers",
+    );
     return;
   }
 
@@ -252,6 +353,7 @@ async function main() {
   const lines = [];
   let urgent =
     news.some((s) => prioDates.has(s.date)) ||
+    removed.some((r) => prioDates.has(r.date)) ||
     jumps.some((j) => prioDates.has(j.s.date));
 
   // Group new screenings under their date. A schedule drop (Cineplex publishing
@@ -283,6 +385,30 @@ async function main() {
     lines.push(`…and ${newsHidden} more new screening${newsHidden === 1 ? "" : "s"}`);
   }
 
+  // Removals get the same date grouping. "had N good seats" is the count from
+  // the last poll that still listed the showing.
+  const removedByDate = new Map();
+  for (const r of removed) {
+    if (!removedByDate.has(r.date)) removedByDate.set(r.date, []);
+    removedByDate.get(r.date).push(r);
+  }
+  let removedShown = 0;
+  for (const [date, list] of [...removedByDate.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
+    if (removedShown >= MAX_REMOVED_LINES) break;
+    lines.push(`REMOVED · ${fmtDay(date)}`);
+    for (const r of [...list].sort((a, b) => String(a.start).localeCompare(String(b.start)))) {
+      if (removedShown >= MAX_REMOVED_LINES) break;
+      lines.push(
+        `  · ${fmtTime(r.start)} · ${shortName(r.theatreName)} · ${r.auditorium}` +
+        (r.good == null ? "" : ` · had ${r.good} good seat${r.good === 1 ? "" : "s"}`),
+      );
+      removedShown++;
+    }
+  }
+  if (removed.length > removedShown) {
+    lines.push(`…and ${removed.length - removedShown} more removed`);
+  }
+
   for (const j of jumps.slice(0, MAX_JUMP_LINES)) {
     lines.push(
       `+${j.delta} seats · ${fmtDay(j.s.date)} · ${shortName(j.s.theatreName)} · ` +
@@ -295,9 +421,12 @@ async function main() {
     lines.push(`…and ${jumps.length - MAX_JUMP_LINES} more jumps`);
   }
 
-  const count = news.length + jumps.length;
+  const count = news.length + removed.length + jumps.length;
   const parts = [];
   if (news.length) parts.push(`${news.length} new screening${news.length === 1 ? "" : "s"}`);
+  if (removed.length) {
+    parts.push(`${removed.length} screening${removed.length === 1 ? "" : "s"} removed`);
+  }
   if (jumps.length) parts.push(`${jumps.length} seat jump${jumps.length === 1 ? "" : "s"}`);
   let body = `Doomsday: ${parts.join(" · ")}\n\n${lines.join("\n")}`;
 
@@ -326,8 +455,10 @@ async function main() {
     return;
   }
 
-  const total = news.length + jumps.length;
-  const single = total === 1 ? (news[0] ?? jumps[0].s) : null;
+  const total = news.length + removed.length + jumps.length;
+  // A removal has no booking page to deep-link to; only single new/jump pushes
+  // carry the "Book now" action.
+  const single = total === 1 ? (news[0] ?? jumps[0]?.s ?? null) : null;
   const actionUrl = single?.bookingUrl || cfg.siteUrl || "";
 
   const headers = {
@@ -352,7 +483,7 @@ async function main() {
     }
 
     const ack = await res.json().catch(() => ({}));
-    await writeJson(STATE_PATH, baseline);
+    await writeJson(STATE_PATH, nextBaseline);
 
     // Audit log for the UI ("Last ping …" + per-showing "pinged" chip).
     // Best-effort: a failed audit write must never retract a delivered alert.
@@ -361,7 +492,13 @@ async function main() {
         sentMs: Date.now(),
         priority: headers.Priority,
         count,
-        sessionIds: [...new Set([...news, ...jumps.map((j) => j.s)].map((s) => String(s.id)))],
+        sessionIds: [
+          ...new Set([
+            ...news.map((s) => String(s.id)),
+            ...removed.map((r) => String(r.id)),
+            ...jumps.map((j) => String(j.s.id)),
+          ]),
+        ],
         headline: body.split("\n")[0],
       });
     } catch (err) {
