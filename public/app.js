@@ -1,4 +1,4 @@
-// public/app.js — Doomsday Seat Finder frontend
+// public/app.js — Six Finger Gauntlet frontend
 // No frameworks, no build step. Loads index.json, lazy-loads seat maps.
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -8,6 +8,7 @@ const state = {
   index: null,
   date: null,
   sort: "good",
+  party: 1, // seats the user needs together
   hidden: new Set(), // lowercased format names the user chose to hide
   hideEmpty: false,
   alert: null, // alert-config.json — shared with the alert job
@@ -16,6 +17,8 @@ const state = {
 };
 
 const LS_HIDDEN = "doomsday.hiddenFormats";
+const LS_PARTY = "doomsday.party";
+const PARTY_SIZES = [1, 2, 3, 4];
 
 // Fallback if alert-config.json can't be loaded.
 const DEFAULT_ALERT = {
@@ -34,6 +37,7 @@ const SORTS = [
   { id: "good", label: "Good seats" },
   { id: "time", label: "Showtime" },
   { id: "format", label: "Format" },
+  { id: "tough", label: "Toughest" },
 ];
 
 // Preferred display order for format tags; anything unlisted sorts after, alphabetically.
@@ -46,6 +50,47 @@ const FORMAT_ORDER = [
 const HI = new Set(["UltraAVX", "IMAX", "3D", "D-BOX", "ScreenX", "Dolby Atmos"]);
 
 const DOW = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+// ---------------------------------------------------------------------------
+// Difficulty model constants
+// ---------------------------------------------------------------------------
+
+// Straight-line km to Yonge–Dundas. Only ever used in coarse bands, so the
+// approximate coordinates are good enough.
+const THEATRE_GEO = {
+  7260: [43.6205, -79.5170], // Queensway
+  7408: [43.7893, -79.5350], // Vaughan
+  7406: [43.7250, -79.4520], // Yorkdale
+  7402: [43.6497, -79.3891], // Scotiabank Toronto
+  7130: [43.6561, -79.3802], // Yonge-Dundas
+  7400: [43.7064, -79.3986], // Yonge-Eglinton
+  7139: [43.7360, -79.3450], // Don Mills VIP
+  7199: [43.6708, -79.3898], // Varsity
+  7298: [43.7698, -79.4110], // Empress Walk
+  7115: [43.7780, -79.3440], // Fairview Mall
+  7404: [43.7764, -79.2575], // Scarborough
+  7253: [43.7350, -79.2850], // Eglinton Town Centre
+  7240: [43.7860, -79.1930], // Morningside
+};
+const CORE = [43.6561, -79.3802];
+
+// Presale demand by date. Thursday previews are running hotter than opening
+// day, so the order is Thu > Fri > Sat > Sun > Mon.
+const DAY_WEIGHT = {
+  "2026-12-17": 28,
+  "2026-12-18": 26,
+  "2026-12-19": 17,
+  "2026-12-20": 11,
+  "2026-12-21": 6,
+};
+
+const DIFF_BANDS = [
+  { min: 80, label: "Very hard", cls: "d4" },
+  { min: 65, label: "Hard", cls: "d3" },
+  { min: 45, label: "Moderate", cls: "d2" },
+  { min: 25, label: "Easier", cls: "d1" },
+  { min: 0, label: "Easy", cls: "d0" },
+];
 
 // ---------------------------------------------------------------------------
 // Boot
@@ -68,9 +113,20 @@ async function boot() {
   if (!state.index.dates.includes(state.date)) state.date = state.index.dates[0];
 
   loadHidden();
+  loadParty();
+
+  // Pair data only exists once the refresh job has run against a seat map, so
+  // hide the party control rather than claiming every showing is sold out.
+  const runsReady = state.index.sessions.some((s) => Array.isArray(s.counts?.runs));
+  if (!runsReady) state.party = 1;
+  state.runsReady = runsReady;
+
+  await initDemand();
 
   renderStamp();
   renderDateStrip();
+  renderPartyChips();
+  syncPartyCopy();
   renderSortChips();
   renderHideChips();
   wireFilterSheet();
@@ -145,7 +201,11 @@ function wireFilterSheet() {
 function updateFilterCount() {
   const badge = $("#filterCount");
   if (!badge) return;
-  const n = state.hidden.size + (state.hideEmpty ? 1 : 0) + (state.sort !== "good" ? 1 : 0);
+  const n =
+    state.hidden.size +
+    (state.hideEmpty ? 1 : 0) +
+    (state.sort !== "good" ? 1 : 0) +
+    (state.party > 1 ? 1 : 0);
   badge.hidden = n === 0;
   badge.textContent = String(n);
 }
@@ -848,6 +908,67 @@ function renderDateStrip() {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Party size — "how many of us need to sit together?"
+// ---------------------------------------------------------------------------
+
+function loadParty() {
+  try {
+    const n = Number(localStorage.getItem(LS_PARTY));
+    if (PARTY_SIZES.includes(n)) state.party = n;
+  } catch {
+    /* private mode */
+  }
+}
+
+function saveParty() {
+  try {
+    localStorage.setItem(LS_PARTY, String(state.party));
+  } catch {
+    /* private mode */
+  }
+}
+
+function renderPartyChips() {
+  const ctrl = $("#partyCtrl");
+  const box = $("#partyChips");
+  if (!ctrl || !box) return;
+
+  // No run data yet means pair counts would be wrong, not zero. Hide instead.
+  ctrl.hidden = !state.runsReady;
+  box.innerHTML = "";
+  if (!state.runsReady) return;
+
+  for (const n of PARTY_SIZES) {
+    const b = document.createElement("button");
+    b.className = "chip";
+    b.type = "button";
+    b.textContent = String(n);
+    b.title = n === 1 ? "Just me — any open good seat" : `${n} seats together`;
+    b.setAttribute("aria-pressed", String(n === state.party));
+    b.addEventListener("click", () => {
+      state.party = n;
+      saveParty();
+      $$(".chip", box).forEach((c) => c.setAttribute("aria-pressed", "false"));
+      b.setAttribute("aria-pressed", "true");
+      syncPartyCopy();
+      updateFilterCount();
+      render();
+    });
+    box.appendChild(b);
+  }
+}
+
+function syncPartyCopy() {
+  const label = $("#hideEmptyLabel");
+  if (label) {
+    label.textContent =
+      state.party === 1
+        ? "Hide showings with no good seats"
+        : `Hide showings without ${state.party} seats together`;
+  }
+}
+
 function renderSortChips() {
   const box = $("#sortChips");
   box.innerHTML = "";
@@ -937,16 +1058,251 @@ function sorterFor(mode) {
 
   if (mode === "time") return byTime;
 
+  if (mode === "tough") {
+    return (a, b) =>
+      (difficultyOf(b)?.score ?? -1) - (difficultyOf(a)?.score ?? -1) || byTime(a, b);
+  }
+
   if (mode === "format") {
     return (a, b) =>
       primaryFormat(a).localeCompare(primaryFormat(b)) ||
-      (b.counts?.goodSeats ?? -1) - (a.counts?.goodSeats ?? -1) ||
+      goodSeatsFor(b) - goodSeatsFor(a) ||
       byTime(a, b);
   }
 
-  // Default: most good seats first.
-  return (a, b) =>
-    (b.counts?.goodSeats ?? -1) - (a.counts?.goodSeats ?? -1) || byTime(a, b);
+  // Default: most usable seats first, for the party size you picked.
+  return (a, b) => goodSeatsFor(b) - goodSeatsFor(a) || byTime(a, b);
+}
+
+// ---------------------------------------------------------------------------
+// Events, shared by the demand model and the ledger
+// ---------------------------------------------------------------------------
+
+const eventsCache = { promise: null };
+
+function loadEvents() {
+  if (!eventsCache.promise) {
+    eventsCache.promise = fetch("data/events.json", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : { events: [] }))
+      .then((tape) => (Array.isArray(tape?.events) ? tape.events : []))
+      .catch(() => []);
+  }
+  return eventsCache.promise;
+}
+
+// ---------------------------------------------------------------------------
+// Difficulty: how hard is it to get into this showing?
+//
+// Priors (date, time, format, distance) are set from the campaign's demand
+// shape; the turnover term is measured from the seat ledger. Turnover is
+// deliberately capped and confidence-weighted: the ledger is days old and a
+// venue with five claims should not outrank a venue with eighty.
+// ---------------------------------------------------------------------------
+
+const diff = { model: null };
+
+async function initDemand() {
+  try {
+    diff.model = buildDemand(await loadEvents(), state.index.sessions);
+  } catch {
+    diff.model = null;
+  }
+}
+
+function buildDemand(tape, sessions) {
+  const byId = new Map(sessions.map((s) => [String(s.id), s]));
+
+  // One cycle per physical seat. A seat that is released and re-held would
+  // otherwise restart its dwell clock and look like fresh demand.
+  const keyed = new Map();
+  for (const e of tape) {
+    const key = `${e[2]}|${e[1]}`;
+    const prev = keyed.get(key);
+    if (!prev || Number(e[3]) < Number(prev[3])) keyed.set(key, e);
+  }
+
+  // The first batch seen in a showing was already open, not newly opened.
+  const firstSeen = new Map();
+  for (const e of keyed.values()) {
+    const sid = String(e[2]);
+    const t = Number(e[3]);
+    if (!firstSeen.has(sid) || t < firstSeen.get(sid)) firstSeen.set(sid, t);
+  }
+
+  const samples = [];
+  const theatre = new Map();
+  const session = new Map();
+
+  for (const e of keyed.values()) {
+    if (e[4] == null) continue;
+    const sid = String(e[2]);
+    const a = Number(e[3]);
+    const c = Number(e[4]);
+    if (a === firstSeen.get(sid)) continue;
+    const minutes = (c - a) / 60000;
+    if (!(minutes > 0)) continue;
+
+    samples.push(minutes);
+    const s = byId.get(sid);
+    if (!s) continue;
+    const tk = String(s.theatreId);
+    if (!theatre.has(tk)) theatre.set(tk, []);
+    theatre.get(tk).push(minutes);
+    if (!session.has(sid)) session.set(sid, []);
+    session.get(sid).push(minutes);
+  }
+
+  if (samples.length < 20) return null;
+
+  samples.sort((a, b) => a - b);
+  const global = samples[Math.floor(samples.length / 2)];
+  const K = 12;
+
+  const th = new Map();
+  for (const [k, list] of theatre) {
+    list.sort((a, b) => a - b);
+    const median = list[Math.floor(list.length / 2)];
+    th.set(k, {
+      dwell: (list.length * median + K * global) / (list.length + K),
+      n: list.length,
+    });
+  }
+
+  const sess = new Map();
+  for (const [k, list] of session) {
+    if (list.length < 5) continue;
+    list.sort((a, b) => a - b);
+    sess.set(k, { dwell: list[Math.floor(list.length / 2)] });
+  }
+
+  return { global, theatre: th, session: sess };
+}
+
+function kmFromCore(theatreId) {
+  const g = THEATRE_GEO[theatreId];
+  if (!g) return null;
+  const dLat = (g[0] - CORE[0]) * 111.32;
+  const dLon = (g[1] - CORE[1]) * 111.32 * Math.cos(((g[0] + CORE[0]) / 2) * (Math.PI / 180));
+  return Math.hypot(dLat, dLon);
+}
+
+function timePoints(iso) {
+  const h = new Date(iso).getHours();
+  if (h >= 18 && h < 21) return 14;
+  if (h === 21) return 12;
+  if (h === 22) return 13; // late shows are nearly as full as prime
+  if (h >= 23) return 10;
+  if (h >= 12 && h < 17) return 9;
+  return 5;
+}
+
+function formatPoints(s) {
+  const t = s.experienceTypes ?? [];
+  let p;
+  if (t.includes("UltraAVX")) p = 27;
+  else if (t.includes("VIP 19+")) p = 15;
+  else if (t.includes("Regular")) p = 6;
+  else if (t.includes("ScreenX")) p = 4;
+  else if (t.includes("3D")) p = 2;
+  else p = 8;
+  if (t.includes("UltraAVX") && (t.includes("3D") || t.includes("ScreenX"))) p -= 2;
+  if (t.includes("D-BOX")) p += 2;
+  if (t.includes("Dolby Atmos")) p += 2;
+  return Math.min(p, 27);
+}
+
+function locationPoints(s) {
+  const d = kmFromCore(s.theatreId);
+  if (d == null) return 9;
+  if (d <= 2) return 16;
+  if (d <= 5) return 13;
+  if (d <= 10) return 9;
+  if (d <= 18) return 5;
+  return 2;
+}
+
+// Seats that are part of a row block big enough for the whole party.
+function goodSeatsFor(s, party = state.party) {
+  const c = s.counts;
+  if (!c) return 0;
+  if (party <= 1) return c.goodSeats ?? 0;
+  if (!Array.isArray(c.runs)) return 0;
+  return c.runs.reduce((n, r) => n + (r >= party ? r : 0), 0);
+}
+
+function fitsParty(s, party = state.party) {
+  if (party <= 1) return (s.counts?.goodSeats ?? 0) > 0;
+  const runs = s.counts?.runs;
+  return Array.isArray(runs) && runs.some((r) => r >= party);
+}
+
+function capacityPoints(s, party) {
+  const c = s.counts;
+  const goodCap = Math.max((c.total ?? 0) - (c.filtered ?? 0), 1);
+  const exhaustion = 1 - goodSeatsFor(s, party) / goodCap;
+  let p =
+    exhaustion >= 0.99 ? 14
+    : exhaustion >= 0.95 ? 12
+    : exhaustion >= 0.9 ? 9
+    : exhaustion >= 0.8 ? 6
+    : exhaustion >= 0.65 ? 3
+    : 0;
+
+  // Bad seats are the endgame tell: when even the wheelchair and double-letter
+  // rows are gone, the room is scraped clean.
+  const junk = c.openFiltered ?? 0;
+  p += junk === 0 ? 5 : junk <= 4 ? 3 : junk <= 14 ? 1 : junk <= 39 ? -1 : -3;
+
+  p = Math.max(-3, Math.min(19, p));
+  const vip = s.isVip || (s.experienceTypes ?? []).includes("VIP 19+");
+  // A 60-seat VIP room at 95% full is normal; a 400-seat hall at 95% is not.
+  return Math.round(p * (vip ? 0.7 : 1));
+}
+
+function turnoverPoints(s) {
+  const m = diff.model;
+  if (!m) return 0;
+  const t = m.theatre.get(String(s.theatreId));
+  if (!t) return 0;
+  const own = m.session.get(String(s.id));
+  const dwell = own ? 0.5 * own.dwell + 0.5 * t.dwell : t.dwell;
+  const raw = 20 * Math.log2(m.global / Math.max(dwell, 1));
+  const conf = Math.min(1, t.n / (t.n + 10));
+  return Math.max(-25, Math.min(25, raw * conf));
+}
+
+function difficultyOf(s, party = state.party) {
+  if (!s.counts || !s.counts.total) return null;
+  const day = DAY_WEIGHT[s.date] ?? 14;
+  const time = timePoints(s.start);
+  const fmt = formatPoints(s);
+  const loc = locationPoints(s);
+  const turn = turnoverPoints(s);
+  const cap = capacityPoints(s, party);
+  const score = Math.max(0, Math.min(100, Math.round(day + time + fmt + loc + turn + cap)));
+  const band = DIFF_BANDS.find((b) => score >= b.min);
+  return { score, band: band.label, cls: band.cls, day, time, fmt, loc, turn, cap };
+}
+
+function difficultyDetail(s, party = state.party) {
+  const d = difficultyOf(s, party);
+  if (!d) return "";
+  const h = new Date(s.start).getHours();
+  const slot = h >= 22 ? "late" : h >= 18 ? "evening" : h >= 12 ? "afternoon" : "morning";
+  const bits = [`${DOW[new Date(`${s.date}T12:00:00`).getDay()]} ${slot}`];
+  const fmt = primaryFormat(s);
+  if (fmt && fmt !== "zzz") bits.push(fmt);
+  const km = kmFromCore(s.theatreId);
+  if (km != null) bits.push(km <= 2 ? "downtown" : `${Math.round(km)} km out`);
+
+  const c = s.counts;
+  const goodCap = Math.max(c.total - c.filtered, 1);
+  bits.push(`${Math.round(100 * (1 - goodSeatsFor(s, party) / goodCap))}% of good seats gone`);
+
+  const t = diff.model?.theatre.get(String(s.theatreId));
+  if (t) bits.push(`seats go in ~${Math.round(t.dwell)} min here`);
+
+  return `${d.band} ${d.score}${party > 1 ? ` for ${party}` : ""} · ${bits.slice(0, 5).join(" · ")}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -958,24 +1314,27 @@ function render() {
   const s = state.index;
   const isPreview = state.date === s.film.preview;
 
-  let sessions = s.sessions.filter((x) => x.date === state.date);
-  sessions = sessions.filter((x) => !sessionHidden(x));
+  let sessions = s.sessions.filter((x) => x.date === state.date && !sessionHidden(x));
+  if (state.hideEmpty) sessions = sessions.filter((x) => fitsParty(x));
 
-  if (state.hideEmpty) {
-    sessions = sessions.filter((x) => (x.counts?.goodSeats ?? 0) > 0);
-  }
+  const sorted = [...sessions].sort(sorterFor(state.sort));
 
-  sessions = [...sessions].sort(sorterFor(state.sort));
+  // Every view except "Toughest" leads with what you can actually book; the
+  // sold-out remainder collapses into one expandable block. Toughest is a
+  // research view, so it keeps them in place at the top.
+  const split = state.sort !== "tough" && !state.hideEmpty;
+  const usable = split ? sorted.filter((x) => fitsParty(x)) : sorted;
+  const unusable = split ? sorted.filter((x) => !fitsParty(x)) : [];
 
-  const totalGood = sessions.reduce((n, x) => n + (x.counts?.goodSeats ?? 0), 0);
-  const withMap = sessions.filter((x) => x.hasSeatMap).length;
+  const totalGood = usable.reduce((n, x) => n + goodSeatsFor(x), 0);
+  const withMap = usable.filter((x) => x.hasSeatMap).length;
   const anySoldOut = sessions.length > 0 && sessions.every((x) => x.isSoldOut);
 
   const hiddenCount = s.sessions.filter(
     (x) => x.date === state.date && sessionHidden(x),
   ).length;
 
-  if (sessions.length === 0) {
+  if (usable.length === 0 && unusable.length === 0) {
     main.innerHTML = `<div class="empty">${
       hiddenCount > 0
         ? `All ${hiddenCount} showing${hiddenCount > 1 ? "s" : ""} on this date are hidden by your format filters.`
@@ -983,12 +1342,13 @@ function render() {
           ? "No showings with available seats match this filter."
           : "No showings found for this date."
     }</div>`;
+    renderBest();
     return;
   }
 
   // Group by theatre, preserving the sorted order of first appearance.
   const groups = new Map();
-  for (const x of sessions) {
+  for (const x of usable) {
     if (!groups.has(x.theatreId)) groups.set(x.theatreId, []);
     groups.get(x.theatreId).push(x);
   }
@@ -996,7 +1356,7 @@ function render() {
   const summary = `
     <div class="summary">
       <div class="stat"><div class="n">${sessions.length}</div><div class="l">showings</div></div>
-      <div class="stat good"><div class="n">${totalGood}</div><div class="l">good seats</div></div>
+      <div class="stat good"><div class="n">${totalGood}</div><div class="l">${seatWord()}</div></div>
       <div class="stat"><div class="n">${groups.size}</div><div class="l">theatres</div></div>
       <div class="stat"><div class="n">${withMap}</div><div class="l">seat maps</div></div>
     </div>`;
@@ -1005,7 +1365,7 @@ function render() {
 
   for (const [theatreId, list] of groups) {
     const name = list[0].theatreName;
-    const good = list.reduce((n, x) => n + (x.counts?.goodSeats ?? 0), 0);
+    const good = list.reduce((n, x) => n + goodSeatsFor(x), 0);
 
     const rows = list.map((x) => rowHtml(x)).join("");
 
@@ -1013,11 +1373,13 @@ function render() {
       <section class="theatre">
         <div class="theatre-head">
           <h2>${esc(name)}</h2>
-          <span class="meta">${list.length} showing${list.length > 1 ? "s" : ""} · ${good} good seat${good === 1 ? "" : "s"}</span>
+          <span class="meta">${list.length} showing${list.length > 1 ? "s" : ""} · ${good} ${seatWord()}</span>
         </div>
         ${rows}
       </section>`);
   }
+
+  if (unusable.length) html.push(soldOutBlock(unusable));
 
   main.innerHTML = html.join("");
 
@@ -1035,22 +1397,125 @@ function render() {
   if (isPreview) {
     showBanner("Dec 17 is a preview screening — opening day is Dec 18.");
   }
+
+  renderBest();
+}
+
+function seatWord() {
+  return state.party === 1 ? "good seats" : `seats for ${state.party}`;
+}
+
+function soldOutBlock(list) {
+  const label =
+    state.party === 1
+      ? `${list.length} sold-out showing${list.length === 1 ? "" : "s"}`
+      : `${list.length} showing${list.length === 1 ? "" : "s"} can’t fit ${state.party}`;
+  return `<details class="soldout">
+    <summary>${label} — show</summary>
+    <div class="soldout-rows">${list.map(rowHtml).join("")}</div>
+  </details>`;
+}
+
+// One line that answers the actual question: where can I sit, soonest?
+function renderBest() {
+  const el = $("#best");
+  if (!el) return;
+
+  const party = state.party;
+  const pool = state.index.sessions.filter((x) => !sessionHidden(x) && fitsParty(x));
+  if (pool.length === 0) {
+    el.hidden = false;
+    el.innerHTML = `<span class="best-text">No showing in the week fits ${party} right now. Try a smaller party, or turn off a format filter.</span>`;
+    return;
+  }
+
+  const dates = [...new Set(pool.map((x) => x.date))].sort();
+  const onToday = pool.filter((x) => x.date === state.date);
+
+  // Prefer tonight. Only look ahead when the selected date has nothing usable —
+  // and never suggest a preview earlier in the week than the date on screen.
+  let first;
+  let candidates;
+  if (onToday.length) {
+    first = state.date;
+    candidates = onToday;
+  } else {
+    const ahead = dates.filter((d) => d >= state.date);
+    first = ahead[0] ?? dates[0];
+    candidates = pool.filter((x) => x.date === first);
+  }
+
+  candidates.sort(
+    (a, b) =>
+      goodSeatsFor(b) - goodSeatsFor(a) || (difficultyOf(a)?.score ?? 0) - (difficultyOf(b)?.score ?? 0),
+  );
+  const pick = candidates[0];
+  const later = first !== state.date;
+  const d = difficultyOf(pick);
+
+  const lead = later
+    ? `Nothing fits ${party} on ${dateShort(state.date)}. First open ${dateShort(first)} ·`
+    : `Best chance for ${party} on ${dateShort(first)}:`;
+
+  el.hidden = false;
+  el.innerHTML =
+    `<span class="best-lead">${esc(lead)}</span>` +
+    `<strong>${fmtTime(pick.start)} · ${esc(shortName(pick.theatreName))} · ${pick.auditorium}</strong>` +
+    `<span class="best-meta">${goodSeatsFor(pick)} ${party === 1 ? "good seats" : `seats fit ${party}`}` +
+    `${d ? ` · ${d.band.toLowerCase()}` : ""}</span>` +
+    (later
+      ? `<button class="best-go" type="button" data-best-date="${esc(first)}">Show ${dateShort(first)}</button>`
+      : "");
+
+  const go = $("[data-best-date]", el);
+  if (go) {
+    go.addEventListener("click", () => {
+      state.date = go.dataset.bestDate;
+      renderDateStrip();
+      render();
+    });
+  }
+}
+
+function diffBar(score) {
+  const on = score >= 80 ? 5 : score >= 65 ? 4 : score >= 45 ? 3 : score >= 25 ? 2 : 1;
+  return `<span class="dbar" aria-hidden="true">${[1, 2, 3, 4, 5]
+    .map((i) => `<i class="${i <= on ? "on" : ""}"></i>`)
+    .join("")}</span>`;
 }
 
 function rowHtml(x) {
   const c = x.counts;
-  const good = c ? c.goodSeats : null;
+  const good = goodSeatsFor(x);
+  const fits = fitsParty(x);
   const hasMap = x.hasSeatMap;
+
+  const rawGood = c?.goodSeats ?? 0;
+  const avail = !hasMap
+    ? ""
+    : rawGood === 0
+      ? `<span class="avail sold">Sold out</span>`
+      : !fits
+        ? `<span class="avail single">Singles only</span>`
+        : "";
 
   const countsHtml = hasMap
     ? `<div class="counts">
          <div class="good ${good === 0 ? "zero" : ""}">${good}</div>
-         <div class="raw">good · <s>${c.open} raw</s></div>
+         <div class="raw">${state.party === 1 ? "good" : `fit ${state.party}`} · <s>${c.open} raw</s></div>
+         ${avail}
        </div>`
     : `<div class="counts">
          <div class="good zero">—</div>
          <div class="raw">${x.rawSeatsRemaining ?? "?"} raw</div>
        </div>`;
+
+  const d = difficultyOf(x);
+  const diffHtml = d
+    ? `<span class="diff ${d.cls}" title="${esc(difficultyDetail(x))}">` +
+      `<span class="dlabel">${d.band}</span>${diffBar(d.score)}` +
+      `<span class="dnum">${d.score}</span></span>`
+    : "";
 
   const tags = (x.experienceTypes ?? [])
     .slice(0, 4)
@@ -1073,6 +1538,7 @@ function rowHtml(x) {
           ${x.isPreview ? '<span class="badge-prev">PREVIEW</span>' : ""}
         </div>
         <div class="fmt">${tags}</div>
+        ${diffHtml}
       </div>
       ${countsHtml}
       <div class="actions">${mapBtn}${book}</div>
@@ -1094,12 +1560,31 @@ async function openMap(sessionId, seatLabel) {
   modal.hidden = false;
   seatmap.innerHTML = `<div class="loading">Loading seat map…</div>`;
   sub.textContent = `${s.theatreName} · ${s.auditorium} · ${fmtTime(s.start)}`;
+
+  const d = difficultyOf(s);
+  const diffEl = $("#modalDiff");
+  if (diffEl) {
+    if (d) {
+      const why = difficultyDetail(s).split(" · ").slice(1).join(" · ");
+      diffEl.hidden = false;
+      diffEl.innerHTML =
+        `<span class="diff ${d.cls}"><span class="dlabel">${d.band}</span>` +
+        `${diffBar(d.score)}<span class="dnum">${d.score}</span></span>` +
+        `<span class="diff-why">${esc(why)}${state.party > 1 ? ` · for ${state.party}` : ""}</span>`;
+    } else {
+      diffEl.hidden = true;
+    }
+  }
+
   $("#modalBook").href = s.bookingUrl;
   $("#modalLegend").innerHTML = `
     <span><i class="swatch open"></i> Available</span>
     <span><i class="swatch taken"></i> Taken</span>
     <span><i class="swatch broken"></i> Broken</span>
-    <span><i class="swatch filtered"></i> Filtered (not counted)</span>`;
+    <span><i class="swatch filtered"></i> Filtered (not counted)</span>` +
+    (state.party >= 2 && state.runsReady
+      ? `<span><i class="swatch fit"></i> Fits ${state.party}</span>`
+      : "");
 
   document.body.style.overflow = "hidden";
 
@@ -1129,14 +1614,58 @@ async function openMap(sessionId, seatLabel) {
       seat.classList.add("seat-flash");
       setTimeout(() => seat.classList.remove("seat-flash"), 4200);
     }
+  } else if (state.party >= 2 && lastBestRun) {
+    // Flash the block you'd actually book, not an arbitrary single seat.
+    const block = $$(".seat.best", seatmap);
+    if (block.length) {
+      block[0].scrollIntoView({ block: "nearest", inline: "center" });
+      block.forEach((el) => el.classList.add("seat-flash"));
+      setTimeout(() => block.forEach((el) => el.classList.remove("seat-flash")), 4200);
+    }
   }
 }
 
-function renderSeatMap(map) {
-  const out = ['<div class="screen"></div>'];
+let lastBestRun = null;
 
+function renderSeatMap(map) {
+  const party = state.runsReady ? state.party : 1;
+  lastBestRun = null;
+
+  const usable = (seat) =>
+    seat.status === "Available" && !(seat.isFiltered ?? seat.filtered);
+
+  // First pass: each row's contiguous blocks, plus the biggest one in the room.
+  let bestLen = 0;
+  const rows = map.rows.map((row) => {
+    const ordered = [...row.seats].sort((a, b) => a.column - b.column);
+    const runOf = new Map();
+    for (let i = 0; i < ordered.length; ) {
+      if (!usable(ordered[i])) {
+        i++;
+        continue;
+      }
+      let j = i;
+      while (
+        j + 1 < ordered.length &&
+        ordered[j + 1].column === ordered[j].column + 1 &&
+        usable(ordered[j + 1])
+      ) {
+        j++;
+      }
+      const len = j - i + 1;
+      for (let k = i; k <= j; k++) runOf.set(ordered[k].label, { len, start: ordered[i].label });
+      if (party >= 2 && len >= party && len > bestLen) {
+        bestLen = len;
+        lastBestRun = ordered[i].label;
+      }
+      i = j + 1;
+    }
+    return { row, ordered, runOf };
+  });
+
+  const out = ['<div class="screen"></div>'];
   let prevGroup = null;
-  for (const row of map.rows) {
+  for (const { row, ordered, runOf } of rows) {
     // Separate the D-BOX / balcony blocks visually.
     if (prevGroup && row.group !== prevGroup) {
       out.push(`<div style="height:14px"></div>`);
@@ -1146,7 +1675,7 @@ function renderSeatMap(map) {
     const cells = [];
     let lastCol = null;
 
-    for (const seat of [...row.seats].sort((a, b) => a.column - b.column)) {
+    for (const seat of ordered) {
       // Insert an aisle gap where column numbers jump.
       if (lastCol !== null && seat.column - lastCol > 1) {
         cells.push('<span class="seat gap"></span>');
@@ -1155,10 +1684,15 @@ function renderSeatMap(map) {
 
       const cls = seatClass(seat.status);
       const filtered = seat.isFiltered ?? seat.filtered;
-      const label = `${seat.label} — ${statusWord(seat.status)}${filtered ? " (filtered)" : ""}`;
+      const run = runOf.get(seat.label);
+      const fits = party >= 2 && run && run.len >= party;
+      const best = fits && run.len === bestLen && run.start === lastBestRun;
+      const label =
+        `${seat.label} — ${statusWord(seat.status)}${filtered ? " (filtered)" : ""}` +
+        (fits ? ` · ${run.len} together` : "");
 
       cells.push(
-        `<button class="seat ${cls} ${filtered ? "is-filtered" : ""}" data-seat="${esc(seat.label)}" ` +
+        `<button class="seat ${cls} ${filtered ? "is-filtered" : ""} ${fits ? "fit" : ""} ${best ? "best" : ""}" data-seat="${esc(seat.label)}" ` +
           `title="${esc(label)}" aria-label="${esc(label)}" ${filtered ? "tabindex='-1'" : ""}></button>`,
       );
     }

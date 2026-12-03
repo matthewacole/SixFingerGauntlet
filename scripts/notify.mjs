@@ -229,6 +229,16 @@ async function main() {
     return ` · opened ${rec.labels.join(", ")}${extra > 0 ? ` +${extra}` : ""}`;
   };
 
+  // A party picker can't exist in a push notification, so state the largest
+  // contiguous block instead: "fits 2" means two people can actually sit
+  // together. Older indexes without `runs` stay silent rather than guess.
+  const pairNote = (s) => {
+    const runs = s.counts?.runs;
+    if (!Array.isArray(runs) || (s.counts?.goodSeats ?? 0) === 0) return "";
+    const best = runs[0] ?? 0;
+    return best >= 2 ? ` · fits ${Math.min(best, 4)}` : " · singles only";
+  };
+
   // --- Build ONE batched message. ---
   const prioDates = new Set(cfg.priorityDates ?? []);
   const lines = [];
@@ -239,7 +249,8 @@ async function main() {
     const good = s.counts?.goodSeats;
     lines.push(
       `NEW · ${fmtDay(s.date)} · ${shortName(s.theatreName)} · ${fmtTime(s.start)} · ${s.auditorium}` +
-      (good == null ? "" : ` · ${good} good seat${good === 1 ? "" : "s"}`),
+      (good == null ? "" : ` · ${good} good seat${good === 1 ? "" : "s"}`) +
+      pairNote(s),
     );
   }
   if (news.length > MAX_NEW_LINES) {
@@ -251,7 +262,8 @@ async function main() {
     lines.push(
       `+${j.delta} seats · ${fmtDay(j.s.date)} · ${shortName(j.s.theatreName)} · ` +
       `${fmtTime(j.s.start)} · ${j.s.auditorium} (${j.before} → ${j.cur})` +
-      openedNote(j.s),
+      openedNote(j.s) +
+      pairNote(j.s),
     );
   }
   if (jumps.length > MAX_JUMP_LINES) {
@@ -293,7 +305,7 @@ async function main() {
 
   const headers = {
     // HTTP header values must be Latin-1 — no em dashes or other Unicode.
-    Title: urgent ? "URGENT: Doomsday seats" : "Doomsday seats",
+    Title: urgent ? "URGENT: Six Finger Gauntlet" : "Six Finger Gauntlet",
     Priority: priority,
     Tags: urgent ? "rotating_light" : "tada",
   };

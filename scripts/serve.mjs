@@ -51,7 +51,7 @@ createServer(async (req, res) => {
       const ntfyRes = await fetch(`https://ntfy.sh/${topic}`, {
         method: "POST",
         headers: {
-          Title: "Doomsday Seat Finder",
+          Title: "Six Finger Gauntlet",
           Priority: "default",
           Tags: "tada",
         },

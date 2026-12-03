@@ -326,6 +326,30 @@ function buildSeatMap(layout, availability, theatreId, auditorium) {
   // "Good seats" = open AND not filtered.
   const goodSeats = counts.open - counts.openFiltered;
 
+  // Contiguous blocks of usable seats, per physical row, largest first. The
+  // browser only receives sparse seat IDs (1_10_10) which carry no column, so
+  // adjacency — "can two of us sit together?" — has to be measured here, where
+  // the full seat map is already in hand. Twelve entries is plenty for a party
+  // picker and keeps index.json small.
+  const runLengths = [];
+  for (const row of rows) {
+    let run = 0;
+    let prev = null;
+    for (const seat of [...row.seats].sort((a, b) => (a.column ?? 0) - (b.column ?? 0))) {
+      const usable = seat.status === "Available" && !seat.filtered;
+      if (usable) {
+        run = prev !== null && seat.column === prev + 1 ? run + 1 : 1;
+      } else if (run) {
+        runLengths.push(run);
+        run = 0;
+      }
+      prev = seat.column;
+    }
+    if (run) runLengths.push(run);
+  }
+  runLengths.sort((a, b) => b - a);
+  counts.runs = runLengths.slice(0, 12);
+
   // Some auditoria (e.g. Empress Walk Aud #4) list D-BOX or balcony seats as
   // separate rows that reuse a standard row's label. They are distinct
   // physical rows, so keep both: the old `rows.find(label)` silently dropped

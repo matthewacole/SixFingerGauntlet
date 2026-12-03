@@ -3,9 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Doomsday Seat Finder — Toronto &amp; Vaughan</title>
+<title>Six Finger Gauntlet — Doomsday seat watch (Toronto &amp; Vaughan)</title>
 <meta name="description" content="Opening-week seat availability for Avengers: Doomsday across 13 Cineplex theatres in Toronto and Vaughan.">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23f5c518'/%3E%3Cpath d='M9 23V9h4l3 5 3-5h4v14h-4v-8l-3 5-3-5v8z' fill='%230d1117'/%3E%3C/svg%3E">
+<meta name="theme-color" content="#06080A">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2306080A'/%3E%3Ccircle cx='16' cy='16' r='9' fill='none' stroke='%2343E08B' stroke-width='2'/%3E%3Ctext x='16' y='21' font-family='sans-serif' font-size='12' font-weight='700' fill='%23C9A227' text-anchor='middle'%3E6%3C/text%3E%3C/svg%3E">
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -13,8 +14,9 @@
 <header class="top">
   <div class="appbar">
     <div class="brand">
-      <h1>Doomsday Seat Finder</h1>
-      <p class="sub">Avengers: Doomsday · Toronto &amp; Vaughan · opening week</p>
+      <p class="strap">DOOMSDAY · 12.18.26</p>
+      <h1>Six Finger Gauntlet</h1>
+      <p class="sub">Avengers: Doomsday · Toronto &amp; Vaughan · Dec 17–21</p>
     </div>
     <div class="appbar-right">
       <span class="stamp" id="stamp">loading…</span>
@@ -35,6 +37,11 @@
       <button class="sheet-done" id="sheetDone" type="button">Done</button>
     </div>
 
+    <div class="ctrl" id="partyCtrl">
+      <span class="ctrl-label">Party</span>
+      <div class="chips" id="partyChips" role="group" aria-label="How many seats you need together"></div>
+    </div>
+
     <div class="ctrl">
       <span class="ctrl-label">Sort</span>
       <div class="chips" id="sortChips" role="group" aria-label="Sort results"></div>
@@ -48,12 +55,14 @@
 
     <label class="toggle">
       <input type="checkbox" id="hideEmpty">
-      <span>Hide showings with no good seats</span>
+      <span id="hideEmptyLabel">Hide showings with no usable seats</span>
     </label>
   </div>
 </header>
 
 <div class="banner" id="banner" hidden></div>
+
+<div class="best" id="best" hidden></div>
 
 <section class="ledger" id="ledger" hidden>
   <button class="ledger-head" id="ledgerToggle" type="button" aria-expanded="false" aria-controls="ledgerBody">
@@ -250,6 +259,12 @@
     so rows <code>A–G</code> are filtered there instead.
     Filtered seats are shown dimmed so you keep your bearings — they don’t count toward “good seats”.
   </p>
+  <p>
+    <strong>Difficulty</strong> is an estimate from presale pace, format, distance from the core and
+    how fast seats are being claimed at that venue — not a guarantee. <em>Sold out</em> means no good
+    seats are open right now, not that the screening is gone for good. <em>Singles only</em> means
+    seats exist but none sit together.
+  </p>
   <p class="fine">
     This is an unofficial, non-commercial fan project. It is not affiliated with, endorsed by, or
     sponsored by Cineplex, Marvel, or Disney, and it does not sell tickets — bookings happen on
@@ -264,6 +279,7 @@
     <button class="modal-x" data-close aria-label="Close">×</button>
     <h2 id="modalTitle">Seat map</h2>
     <p class="modal-sub" id="modalSub"></p>
+    <p class="modal-diff" id="modalDiff"></p>
     <div class="map-legend" id="modalLegend"></div>
     <div class="map-scroll"><div class="seatmap" id="seatmap"></div></div>
     <section class="tl" id="modalTimeline" hidden>
