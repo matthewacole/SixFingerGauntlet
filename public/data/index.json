@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-03T18:39:27.116Z",
+  "generatedAt": "2026-12-03T18:43:25.378Z",
   "film": {
     "id": 34362,
     "slug": "avengers-doomsday",
@@ -70,6 +70,43 @@
     }
   ],
   "sessions": [
+    {
+      "id": "315778",
+      "theatreId": 7400,
+      "theatreName": "Cineplex Cinemas Yonge-Eglinton and VIP",
+      "auditorium": "VIP 2 (19+)",
+      "start": "2026-12-17T13:50:00",
+      "date": "2026-12-17",
+      "isPreview": true,
+      "experienceTypes": [
+        "VIP 19+",
+        "Recliner"
+      ],
+      "order": 6,
+      "isVip": true,
+      "isSoldOut": false,
+      "hasSeatMap": true,
+      "counts": {
+        "total": 95,
+        "open": 95,
+        "filtered": 4,
+        "openFiltered": 4,
+        "broken": 0,
+        "runs": [
+          12,
+          12,
+          12,
+          12,
+          12,
+          12,
+          5,
+          4,
+          2
+        ],
+        "goodSeats": 91
+      },
+      "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=315778&VistaHOCategoryCode=0000000001&LocationId=7400&IsSeriesShowtime=False&utm_medium=showtimesapi"
+    },
     {
       "id": "567204",
       "theatreId": 7260,
@@ -327,9 +364,9 @@
       "hasSeatMap": true,
       "counts": {
         "total": 438,
-        "open": 91,
+        "open": 86,
         "filtered": 140,
-        "openFiltered": 91,
+        "openFiltered": 86,
         "broken": 0,
         "runs": [],
         "goodSeats": 0
@@ -353,9 +390,9 @@
       "hasSeatMap": true,
       "counts": {
         "total": 287,
-        "open": 64,
+        "open": 63,
         "filtered": 80,
-        "openFiltered": 64,
+        "openFiltered": 63,
         "broken": 1,
         "runs": [],
         "goodSeats": 0
@@ -493,9 +530,9 @@
       "hasSeatMap": true,
       "counts": {
         "total": 379,
-        "open": 69,
+        "open": 71,
         "filtered": 110,
-        "openFiltered": 69,
+        "openFiltered": 71,
         "broken": 2,
         "runs": [],
         "goodSeats": 0
@@ -520,9 +557,9 @@
       "hasSeatMap": true,
       "counts": {
         "total": 395,
-        "open": 77,
+        "open": 75,
         "filtered": 134,
-        "openFiltered": 77,
+        "openFiltered": 75,
         "broken": 0,
         "runs": [],
         "goodSeats": 0
@@ -635,6 +672,82 @@
         "goodSeats": 0
       },
       "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=447155&VistaHOCategoryCode=0000000001&LocationId=7130&IsSeriesShowtime=False&utm_medium=showtimesapi"
+    },
+    {
+      "id": "315776",
+      "theatreId": 7400,
+      "theatreName": "Cineplex Cinemas Yonge-Eglinton and VIP",
+      "auditorium": "Aud 04",
+      "start": "2026-12-17T15:20:00",
+      "date": "2026-12-17",
+      "isPreview": true,
+      "experienceTypes": [
+        "Regular"
+      ],
+      "order": 7,
+      "isVip": false,
+      "isSoldOut": false,
+      "hasSeatMap": true,
+      "counts": {
+        "total": 328,
+        "open": 328,
+        "filtered": 91,
+        "openFiltered": 91,
+        "broken": 0,
+        "runs": [
+          28,
+          6,
+          6,
+          6,
+          6,
+          6,
+          5,
+          2,
+          2,
+          2,
+          2,
+          2
+        ],
+        "goodSeats": 237
+      },
+      "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=315776&VistaHOCategoryCode=0000000001&LocationId=7400&IsSeriesShowtime=False&utm_medium=showtimesapi"
+    },
+    {
+      "id": "315779",
+      "theatreId": 7400,
+      "theatreName": "Cineplex Cinemas Yonge-Eglinton and VIP",
+      "auditorium": "VIP 2 (19+)",
+      "start": "2026-12-17T17:45:00",
+      "date": "2026-12-17",
+      "isPreview": true,
+      "experienceTypes": [
+        "VIP 19+",
+        "Recliner"
+      ],
+      "order": 6,
+      "isVip": true,
+      "isSoldOut": false,
+      "hasSeatMap": true,
+      "counts": {
+        "total": 95,
+        "open": 95,
+        "filtered": 4,
+        "openFiltered": 4,
+        "broken": 0,
+        "runs": [
+          12,
+          12,
+          12,
+          12,
+          12,
+          12,
+          5,
+          4,
+          2
+        ],
+        "goodSeats": 91
+      },
+      "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=315779&VistaHOCategoryCode=0000000001&LocationId=7400&IsSeriesShowtime=False&utm_medium=showtimesapi"
     },
     {
       "id": "298307",
@@ -1065,9 +1178,9 @@
       "hasSeatMap": true,
       "counts": {
         "total": 397,
-        "open": 30,
+        "open": 33,
         "filtered": 190,
-        "openFiltered": 30,
+        "openFiltered": 33,
         "broken": 0,
         "runs": [],
         "goodSeats": 0
@@ -1122,9 +1235,9 @@
       "hasSeatMap": true,
       "counts": {
         "total": 395,
-        "open": 45,
+        "open": 48,
         "filtered": 134,
-        "openFiltered": 45,
+        "openFiltered": 48,
         "broken": 0,
         "runs": [],
         "goodSeats": 0
@@ -1188,6 +1301,45 @@
       "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=452057&VistaHOCategoryCode=0000000004&LocationId=7402&IsSeriesShowtime=False&utm_medium=showtimesapi"
     },
     {
+      "id": "315777",
+      "theatreId": 7400,
+      "theatreName": "Cineplex Cinemas Yonge-Eglinton and VIP",
+      "auditorium": "Aud 03",
+      "start": "2026-12-17T19:10:00",
+      "date": "2026-12-17",
+      "isPreview": true,
+      "experienceTypes": [
+        "Regular"
+      ],
+      "order": 7,
+      "isVip": false,
+      "isSoldOut": false,
+      "hasSeatMap": true,
+      "counts": {
+        "total": 323,
+        "open": 323,
+        "filtered": 88,
+        "openFiltered": 88,
+        "broken": 0,
+        "runs": [
+          26,
+          6,
+          6,
+          6,
+          6,
+          6,
+          5,
+          2,
+          2,
+          2,
+          2,
+          2
+        ],
+        "goodSeats": 235
+      },
+      "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=315777&VistaHOCategoryCode=0000000001&LocationId=7400&IsSeriesShowtime=False&utm_medium=showtimesapi"
+    },
+    {
       "id": "568368",
       "theatreId": 7260,
       "theatreName": "Cineplex Cinemas Queensway and VIP",
@@ -1239,6 +1391,43 @@
         "goodSeats": 0
       },
       "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=447158&VistaHOCategoryCode=0000000001&LocationId=7130&IsSeriesShowtime=False&utm_medium=showtimesapi"
+    },
+    {
+      "id": "315780",
+      "theatreId": 7400,
+      "theatreName": "Cineplex Cinemas Yonge-Eglinton and VIP",
+      "auditorium": "VIP 2 (19+)",
+      "start": "2026-12-17T21:45:00",
+      "date": "2026-12-17",
+      "isPreview": true,
+      "experienceTypes": [
+        "VIP 19+",
+        "Recliner"
+      ],
+      "order": 6,
+      "isVip": true,
+      "isSoldOut": false,
+      "hasSeatMap": true,
+      "counts": {
+        "total": 95,
+        "open": 95,
+        "filtered": 4,
+        "openFiltered": 4,
+        "broken": 0,
+        "runs": [
+          12,
+          12,
+          12,
+          12,
+          12,
+          12,
+          5,
+          4,
+          2
+        ],
+        "goodSeats": 91
+      },
+      "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=315780&VistaHOCategoryCode=0000000001&LocationId=7400&IsSeriesShowtime=False&utm_medium=showtimesapi"
     },
     {
       "id": "298308",
@@ -1422,9 +1611,9 @@
       "hasSeatMap": true,
       "counts": {
         "total": 438,
-        "open": 91,
+        "open": 92,
         "filtered": 140,
-        "openFiltered": 91,
+        "openFiltered": 92,
         "broken": 0,
         "runs": [],
         "goodSeats": 0
@@ -1792,6 +1981,45 @@
       "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=452058&VistaHOCategoryCode=0000000004&LocationId=7402&IsSeriesShowtime=False&utm_medium=showtimesapi"
     },
     {
+      "id": "315775",
+      "theatreId": 7400,
+      "theatreName": "Cineplex Cinemas Yonge-Eglinton and VIP",
+      "auditorium": "Aud 04",
+      "start": "2026-12-17T23:00:00",
+      "date": "2026-12-17",
+      "isPreview": true,
+      "experienceTypes": [
+        "Regular"
+      ],
+      "order": 7,
+      "isVip": false,
+      "isSoldOut": false,
+      "hasSeatMap": true,
+      "counts": {
+        "total": 328,
+        "open": 328,
+        "filtered": 91,
+        "openFiltered": 91,
+        "broken": 0,
+        "runs": [
+          28,
+          6,
+          6,
+          6,
+          6,
+          6,
+          5,
+          2,
+          2,
+          2,
+          2,
+          2
+        ],
+        "goodSeats": 237
+      },
+      "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=315775&VistaHOCategoryCode=0000000001&LocationId=7400&IsSeriesShowtime=False&utm_medium=showtimesapi"
+    },
+    {
       "id": "568367",
       "theatreId": 7260,
       "theatreName": "Cineplex Cinemas Queensway and VIP",
@@ -1882,6 +2110,45 @@
         "goodSeats": 260
       },
       "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=182790&VistaHOCategoryCode=0000000001&LocationId=7298&IsSeriesShowtime=False&utm_medium=showtimesapi"
+    },
+    {
+      "id": "315781",
+      "theatreId": 7400,
+      "theatreName": "Cineplex Cinemas Yonge-Eglinton and VIP",
+      "auditorium": "Aud 04",
+      "start": "2026-12-18T10:30:00",
+      "date": "2026-12-18",
+      "isPreview": false,
+      "experienceTypes": [
+        "Regular"
+      ],
+      "order": 7,
+      "isVip": false,
+      "isSoldOut": false,
+      "hasSeatMap": true,
+      "counts": {
+        "total": 328,
+        "open": 328,
+        "filtered": 91,
+        "openFiltered": 91,
+        "broken": 0,
+        "runs": [
+          28,
+          6,
+          6,
+          6,
+          6,
+          6,
+          5,
+          2,
+          2,
+          2,
+          2,
+          2
+        ],
+        "goodSeats": 237
+      },
+      "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=315781&VistaHOCategoryCode=0000000001&LocationId=7400&IsSeriesShowtime=False&utm_medium=showtimesapi"
     },
     {
       "id": "179622",
@@ -2298,6 +2565,43 @@
       "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=452055&VistaHOCategoryCode=0000000004&LocationId=7402&IsSeriesShowtime=False&utm_medium=showtimesapi"
     },
     {
+      "id": "315809",
+      "theatreId": 7400,
+      "theatreName": "Cineplex Cinemas Yonge-Eglinton and VIP",
+      "auditorium": "VIP 2 (19+)",
+      "start": "2026-12-18T13:45:00",
+      "date": "2026-12-18",
+      "isPreview": false,
+      "experienceTypes": [
+        "VIP 19+",
+        "Recliner"
+      ],
+      "order": 6,
+      "isVip": true,
+      "isSoldOut": false,
+      "hasSeatMap": true,
+      "counts": {
+        "total": 95,
+        "open": 95,
+        "filtered": 4,
+        "openFiltered": 4,
+        "broken": 0,
+        "runs": [
+          12,
+          12,
+          12,
+          12,
+          12,
+          12,
+          5,
+          4,
+          2
+        ],
+        "goodSeats": 91
+      },
+      "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=315809&VistaHOCategoryCode=0000000001&LocationId=7400&IsSeriesShowtime=False&utm_medium=showtimesapi"
+    },
+    {
       "id": "298309",
       "theatreId": 7240,
       "theatreName": "Cineplex Odeon Morningside Cinemas",
@@ -2367,6 +2671,45 @@
         "goodSeats": 260
       },
       "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=182789&VistaHOCategoryCode=0000000001&LocationId=7298&IsSeriesShowtime=False&utm_medium=showtimesapi"
+    },
+    {
+      "id": "315782",
+      "theatreId": 7400,
+      "theatreName": "Cineplex Cinemas Yonge-Eglinton and VIP",
+      "auditorium": "Aud 04",
+      "start": "2026-12-18T14:20:00",
+      "date": "2026-12-18",
+      "isPreview": false,
+      "experienceTypes": [
+        "Regular"
+      ],
+      "order": 7,
+      "isVip": false,
+      "isSoldOut": false,
+      "hasSeatMap": true,
+      "counts": {
+        "total": 328,
+        "open": 328,
+        "filtered": 91,
+        "openFiltered": 91,
+        "broken": 0,
+        "runs": [
+          28,
+          6,
+          6,
+          6,
+          6,
+          6,
+          5,
+          2,
+          2,
+          2,
+          2,
+          2
+        ],
+        "goodSeats": 237
+      },
+      "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=315782&VistaHOCategoryCode=0000000001&LocationId=7400&IsSeriesShowtime=False&utm_medium=showtimesapi"
     },
     {
       "id": "453026",
@@ -2943,6 +3286,43 @@
       "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=452059&VistaHOCategoryCode=0000000004&LocationId=7402&IsSeriesShowtime=False&utm_medium=showtimesapi"
     },
     {
+      "id": "315810",
+      "theatreId": 7400,
+      "theatreName": "Cineplex Cinemas Yonge-Eglinton and VIP",
+      "auditorium": "VIP 2 (19+)",
+      "start": "2026-12-18T17:45:00",
+      "date": "2026-12-18",
+      "isPreview": false,
+      "experienceTypes": [
+        "VIP 19+",
+        "Recliner"
+      ],
+      "order": 6,
+      "isVip": true,
+      "isSoldOut": false,
+      "hasSeatMap": true,
+      "counts": {
+        "total": 95,
+        "open": 95,
+        "filtered": 4,
+        "openFiltered": 4,
+        "broken": 0,
+        "runs": [
+          12,
+          12,
+          12,
+          12,
+          12,
+          12,
+          5,
+          4,
+          2
+        ],
+        "goodSeats": 91
+      },
+      "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=315810&VistaHOCategoryCode=0000000001&LocationId=7400&IsSeriesShowtime=False&utm_medium=showtimesapi"
+    },
+    {
       "id": "182788",
       "theatreId": 7298,
       "theatreName": "Cineplex Cinemas Empress Walk",
@@ -3014,6 +3394,45 @@
         "goodSeats": 76
       },
       "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=298310&VistaHOCategoryCode=0000000001&LocationId=7240&IsSeriesShowtime=False&utm_medium=showtimesapi"
+    },
+    {
+      "id": "315783",
+      "theatreId": 7400,
+      "theatreName": "Cineplex Cinemas Yonge-Eglinton and VIP",
+      "auditorium": "Aud 04",
+      "start": "2026-12-18T18:10:00",
+      "date": "2026-12-18",
+      "isPreview": false,
+      "experienceTypes": [
+        "Regular"
+      ],
+      "order": 7,
+      "isVip": false,
+      "isSoldOut": false,
+      "hasSeatMap": true,
+      "counts": {
+        "total": 328,
+        "open": 328,
+        "filtered": 91,
+        "openFiltered": 91,
+        "broken": 0,
+        "runs": [
+          28,
+          6,
+          6,
+          6,
+          6,
+          6,
+          5,
+          2,
+          2,
+          2,
+          2,
+          2
+        ],
+        "goodSeats": 237
+      },
+      "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=315783&VistaHOCategoryCode=0000000001&LocationId=7400&IsSeriesShowtime=False&utm_medium=showtimesapi"
     },
     {
       "id": "453025",
@@ -3593,6 +4012,43 @@
       "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=538399&VistaHOCategoryCode=0000000001&LocationId=7408&IsSeriesShowtime=False&utm_medium=showtimesapi"
     },
     {
+      "id": "315811",
+      "theatreId": 7400,
+      "theatreName": "Cineplex Cinemas Yonge-Eglinton and VIP",
+      "auditorium": "VIP 2 (19+)",
+      "start": "2026-12-18T21:45:00",
+      "date": "2026-12-18",
+      "isPreview": false,
+      "experienceTypes": [
+        "VIP 19+",
+        "Recliner"
+      ],
+      "order": 6,
+      "isVip": true,
+      "isSoldOut": false,
+      "hasSeatMap": true,
+      "counts": {
+        "total": 95,
+        "open": 95,
+        "filtered": 4,
+        "openFiltered": 4,
+        "broken": 0,
+        "runs": [
+          12,
+          12,
+          12,
+          12,
+          12,
+          12,
+          5,
+          4,
+          2
+        ],
+        "goodSeats": 91
+      },
+      "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=315811&VistaHOCategoryCode=0000000001&LocationId=7400&IsSeriesShowtime=False&utm_medium=showtimesapi"
+    },
+    {
       "id": "182787",
       "theatreId": 7298,
       "theatreName": "Cineplex Cinemas Empress Walk",
@@ -3666,6 +4122,45 @@
         "goodSeats": 81
       },
       "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=298311&VistaHOCategoryCode=0000000001&LocationId=7240&IsSeriesShowtime=False&utm_medium=showtimesapi"
+    },
+    {
+      "id": "315784",
+      "theatreId": 7400,
+      "theatreName": "Cineplex Cinemas Yonge-Eglinton and VIP",
+      "auditorium": "Aud 04",
+      "start": "2026-12-18T22:00:00",
+      "date": "2026-12-18",
+      "isPreview": false,
+      "experienceTypes": [
+        "Regular"
+      ],
+      "order": 7,
+      "isVip": false,
+      "isSoldOut": false,
+      "hasSeatMap": true,
+      "counts": {
+        "total": 328,
+        "open": 328,
+        "filtered": 91,
+        "openFiltered": 91,
+        "broken": 0,
+        "runs": [
+          28,
+          6,
+          6,
+          6,
+          6,
+          6,
+          5,
+          2,
+          2,
+          2,
+          2,
+          2
+        ],
+        "goodSeats": 237
+      },
+      "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=315784&VistaHOCategoryCode=0000000001&LocationId=7400&IsSeriesShowtime=False&utm_medium=showtimesapi"
     },
     {
       "id": "453024",
@@ -4073,9 +4568,9 @@
       "hasSeatMap": true,
       "counts": {
         "total": 397,
-        "open": 67,
+        "open": 69,
         "filtered": 190,
-        "openFiltered": 67,
+        "openFiltered": 69,
         "broken": 0,
         "runs": [],
         "goodSeats": 0
@@ -5406,9 +5901,9 @@
       "hasSeatMap": true,
       "counts": {
         "total": 383,
-        "open": 88,
+        "open": 86,
         "filtered": 96,
-        "openFiltered": 87,
+        "openFiltered": 85,
         "broken": 0,
         "runs": [
           1
@@ -6164,9 +6659,9 @@
       "hasSeatMap": true,
       "counts": {
         "total": 399,
-        "open": 95,
+        "open": 91,
         "filtered": 139,
-        "openFiltered": 94,
+        "openFiltered": 90,
         "broken": 5,
         "runs": [
           1
@@ -6493,14 +6988,12 @@
       "hasSeatMap": true,
       "counts": {
         "total": 211,
-        "open": 41,
+        "open": 40,
         "filtered": 40,
         "openFiltered": 40,
         "broken": 1,
-        "runs": [
-          1
-        ],
-        "goodSeats": 1
+        "runs": [],
+        "goodSeats": 0
       },
       "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=407177&VistaHOCategoryCode=0000000001&LocationId=7199&IsSeriesShowtime=False&utm_medium=showtimesapi"
     },
@@ -6937,45 +7430,6 @@
         "goodSeats": 0
       },
       "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=447174&VistaHOCategoryCode=0000000001&LocationId=7130&IsSeriesShowtime=False&utm_medium=showtimesapi"
-    },
-    {
-      "id": "182796",
-      "theatreId": 7298,
-      "theatreName": "Cineplex Cinemas Empress Walk",
-      "auditorium": "Aud #2",
-      "start": "2026-12-20T10:30:00",
-      "date": "2026-12-20",
-      "isPreview": false,
-      "experienceTypes": [
-        "Regular"
-      ],
-      "order": 7,
-      "isVip": false,
-      "isSoldOut": false,
-      "hasSeatMap": true,
-      "counts": {
-        "total": 375,
-        "open": 374,
-        "filtered": 114,
-        "openFiltered": 114,
-        "broken": 1,
-        "runs": [
-          31,
-          9,
-          8,
-          6,
-          6,
-          6,
-          6,
-          6,
-          6,
-          6,
-          6,
-          6
-        ],
-        "goodSeats": 260
-      },
-      "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=182796&VistaHOCategoryCode=0000000001&LocationId=7298&IsSeriesShowtime=False&utm_medium=showtimesapi"
     },
     {
       "id": "315789",
@@ -7521,9 +7975,10 @@
       "date": "2026-12-20",
       "isPreview": false,
       "experienceTypes": [
-        "Regular"
+        "VIP 19+",
+        "Recliner"
       ],
-      "order": 7,
+      "order": 6,
       "isVip": true,
       "isSoldOut": false,
       "hasSeatMap": true,
@@ -7586,45 +8041,6 @@
         "goodSeats": 93
       },
       "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=298317&VistaHOCategoryCode=0000000001&LocationId=7240&IsSeriesShowtime=False&utm_medium=showtimesapi"
-    },
-    {
-      "id": "182797",
-      "theatreId": 7298,
-      "theatreName": "Cineplex Cinemas Empress Walk",
-      "auditorium": "Aud #2",
-      "start": "2026-12-20T14:10:00",
-      "date": "2026-12-20",
-      "isPreview": false,
-      "experienceTypes": [
-        "Regular"
-      ],
-      "order": 7,
-      "isVip": false,
-      "isSoldOut": false,
-      "hasSeatMap": true,
-      "counts": {
-        "total": 375,
-        "open": 374,
-        "filtered": 114,
-        "openFiltered": 114,
-        "broken": 1,
-        "runs": [
-          31,
-          9,
-          8,
-          6,
-          6,
-          6,
-          6,
-          6,
-          6,
-          6,
-          6,
-          6
-        ],
-        "goodSeats": 260
-      },
-      "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=182797&VistaHOCategoryCode=0000000001&LocationId=7298&IsSeriesShowtime=False&utm_medium=showtimesapi"
     },
     {
       "id": "315790",
@@ -8327,9 +8743,10 @@
       "date": "2026-12-20",
       "isPreview": false,
       "experienceTypes": [
-        "Regular"
+        "VIP 19+",
+        "Recliner"
       ],
-      "order": 7,
+      "order": 6,
       "isVip": true,
       "isSoldOut": false,
       "hasSeatMap": true,
@@ -8353,45 +8770,6 @@
         "goodSeats": 91
       },
       "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=315816&VistaHOCategoryCode=0000000001&LocationId=7400&IsSeriesShowtime=False&utm_medium=showtimesapi"
-    },
-    {
-      "id": "182798",
-      "theatreId": 7298,
-      "theatreName": "Cineplex Cinemas Empress Walk",
-      "auditorium": "Aud #2",
-      "start": "2026-12-20T18:00:00",
-      "date": "2026-12-20",
-      "isPreview": false,
-      "experienceTypes": [
-        "Regular"
-      ],
-      "order": 7,
-      "isVip": false,
-      "isSoldOut": false,
-      "hasSeatMap": true,
-      "counts": {
-        "total": 375,
-        "open": 374,
-        "filtered": 114,
-        "openFiltered": 114,
-        "broken": 1,
-        "runs": [
-          31,
-          9,
-          8,
-          6,
-          6,
-          6,
-          6,
-          6,
-          6,
-          6,
-          6,
-          6
-        ],
-        "goodSeats": 260
-      },
-      "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=182798&VistaHOCategoryCode=0000000001&LocationId=7298&IsSeriesShowtime=False&utm_medium=showtimesapi"
     },
     {
       "id": "298316",
@@ -9166,9 +9544,10 @@
       "date": "2026-12-20",
       "isPreview": false,
       "experienceTypes": [
-        "Regular"
+        "VIP 19+",
+        "Recliner"
       ],
-      "order": 7,
+      "order": 6,
       "isVip": true,
       "isSoldOut": false,
       "hasSeatMap": true,
@@ -9192,45 +9571,6 @@
         "goodSeats": 91
       },
       "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=315817&VistaHOCategoryCode=0000000001&LocationId=7400&IsSeriesShowtime=False&utm_medium=showtimesapi"
-    },
-    {
-      "id": "182795",
-      "theatreId": 7298,
-      "theatreName": "Cineplex Cinemas Empress Walk",
-      "auditorium": "Aud #2",
-      "start": "2026-12-20T21:50:00",
-      "date": "2026-12-20",
-      "isPreview": false,
-      "experienceTypes": [
-        "Regular"
-      ],
-      "order": 7,
-      "isVip": false,
-      "isSoldOut": false,
-      "hasSeatMap": true,
-      "counts": {
-        "total": 375,
-        "open": 374,
-        "filtered": 114,
-        "openFiltered": 114,
-        "broken": 1,
-        "runs": [
-          31,
-          9,
-          8,
-          6,
-          6,
-          6,
-          6,
-          6,
-          6,
-          6,
-          6,
-          6
-        ],
-        "goodSeats": 260
-      },
-      "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=182795&VistaHOCategoryCode=0000000001&LocationId=7298&IsSeriesShowtime=False&utm_medium=showtimesapi"
     },
     {
       "id": "298315",
@@ -10535,7 +10875,7 @@
       "hasSeatMap": true,
       "counts": {
         "total": 397,
-        "open": 253,
+        "open": 247,
         "filtered": 190,
         "openFiltered": 190,
         "broken": 0,
@@ -10543,7 +10883,6 @@
           7,
           7,
           6,
-          6,
           5,
           5,
           5,
@@ -10551,9 +10890,10 @@
           4,
           3,
           3,
+          2,
           2
         ],
-        "goodSeats": 63
+        "goodSeats": 57
       },
       "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=444590&VistaHOCategoryCode=0000000004&LocationId=7130&IsSeriesShowtime=False&utm_medium=showtimesapi"
     },
@@ -10727,9 +11067,10 @@
       "date": "2026-12-21",
       "isPreview": false,
       "experienceTypes": [
-        "Regular"
+        "VIP 19+",
+        "Recliner"
       ],
-      "order": 7,
+      "order": 6,
       "isVip": true,
       "isSoldOut": false,
       "hasSeatMap": true,
@@ -11663,9 +12004,10 @@
       "date": "2026-12-21",
       "isPreview": false,
       "experienceTypes": [
-        "Regular"
+        "VIP 19+",
+        "Recliner"
       ],
-      "order": 7,
+      "order": 6,
       "isVip": true,
       "isSoldOut": false,
       "hasSeatMap": true,
@@ -12433,25 +12775,25 @@
       "hasSeatMap": true,
       "counts": {
         "total": 383,
-        "open": 208,
+        "open": 207,
         "filtered": 96,
         "openFiltered": 96,
         "broken": 0,
         "runs": [
-          11,
           9,
           9,
           9,
           6,
           6,
+          6,
           4,
           4,
           4,
-          3,
+          4,
           3,
           3
         ],
-        "goodSeats": 112
+        "goodSeats": 111
       },
       "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=476675&VistaHOCategoryCode=0000000001&LocationId=7253&IsSeriesShowtime=False&utm_medium=showtimesapi"
     },
@@ -12565,9 +12907,10 @@
       "date": "2026-12-21",
       "isPreview": false,
       "experienceTypes": [
-        "Regular"
+        "VIP 19+",
+        "Recliner"
       ],
-      "order": 7,
+      "order": 6,
       "isVip": true,
       "isSoldOut": false,
       "hasSeatMap": true,
@@ -13429,10 +13772,10 @@
     }
   ],
   "stats": {
-    "rawRows": 514,
-    "uniqueSessions": 420,
-    "withSeatMap": 420,
-    "auditoria": 26,
+    "rawRows": 523,
+    "uniqueSessions": 429,
+    "withSeatMap": 429,
+    "auditoria": 27,
     "failedShowtimeRequests": 0,
     "failedAvailabilityRequests": 0,
     "layoutFailures": []
