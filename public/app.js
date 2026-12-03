@@ -1320,21 +1320,22 @@ function render() {
   const sorted = [...sessions].sort(sorterFor(state.sort));
 
   // Every view except "Toughest" leads with what you can actually book; the
-  // sold-out remainder collapses into one expandable block. Toughest is a
-  // research view, so it keeps them in place at the top.
+  // sold-out remainder collapses into a strip inside its own theatre card.
+  // Toughest is a research view, so it keeps every row in place at the top.
   const split = state.sort !== "tough" && !state.hideEmpty;
-  const usable = split ? sorted.filter((x) => fitsParty(x)) : sorted;
-  const unusable = split ? sorted.filter((x) => !fitsParty(x)) : [];
 
-  const totalGood = usable.reduce((n, x) => n + goodSeatsFor(x), 0);
-  const withMap = usable.filter((x) => x.hasSeatMap).length;
-  const anySoldOut = sessions.length > 0 && sessions.every((x) => x.isSoldOut);
+  const totalGood = sorted.reduce((n, x) => n + (fitsParty(x) ? goodSeatsFor(x) : 0), 0);
+  const withMap = sorted.filter((x) => x.hasSeatMap).length;
+  const anyFits = sorted.some((x) => fitsParty(x));
+  const anyRaw = sorted.some((x) => (x.counts?.goodSeats ?? 0) > 0);
+  const anySoldOut = sorted.length > 0 && !anyRaw;
+  const noneFit = sorted.length > 0 && !anyFits;
 
   const hiddenCount = s.sessions.filter(
     (x) => x.date === state.date && sessionHidden(x),
   ).length;
 
-  if (usable.length === 0 && unusable.length === 0) {
+  if (sorted.length === 0) {
     main.innerHTML = `<div class="empty">${
       hiddenCount > 0
         ? `All ${hiddenCount} showing${hiddenCount > 1 ? "s" : ""} on this date are hidden by your format filters.`
@@ -1346,16 +1347,19 @@ function render() {
     return;
   }
 
-  // Group by theatre, preserving the sorted order of first appearance.
+  // Group by theatre, preserving the sorted order of first appearance. Dead
+  // venues are included: on preview night eleven of thirteen have nothing left,
+  // and hiding them inside one global pile made the page look like only two
+  // cinemas existed.
   const groups = new Map();
-  for (const x of usable) {
+  for (const x of sorted) {
     if (!groups.has(x.theatreId)) groups.set(x.theatreId, []);
     groups.get(x.theatreId).push(x);
   }
 
   const summary = `
     <div class="summary">
-      <div class="stat"><div class="n">${sessions.length}</div><div class="l">showings</div></div>
+      <div class="stat"><div class="n">${sorted.length}</div><div class="l">showings</div></div>
       <div class="stat good"><div class="n">${totalGood}</div><div class="l">${seatWord()}</div></div>
       <div class="stat"><div class="n">${groups.size}</div><div class="l">theatres</div></div>
       <div class="stat"><div class="n">${withMap}</div><div class="l">seat maps</div></div>
@@ -1363,23 +1367,29 @@ function render() {
 
   const html = [summary];
 
-  for (const [theatreId, list] of groups) {
+  for (const [, list] of groups) {
     const name = list[0].theatreName;
-    const good = list.reduce((n, x) => n + goodSeatsFor(x), 0);
+    const use = split ? list.filter((x) => fitsParty(x)) : list;
+    const rest = split ? list.filter((x) => !fitsParty(x)) : [];
+    const good = use.reduce((n, x) => n + goodSeatsFor(x), 0);
 
-    const rows = list.map((x) => rowHtml(x)).join("");
+    const rows = use.map((x) => rowHtml(x)).join("");
+    const plural = list.length === 1 ? "" : "s";
+    const meta =
+      use.length === 0
+        ? theatreDeadMeta(list)
+        : `${list.length} showing${plural} · ${good} ${seatWord(good)}`;
 
     html.push(`
       <section class="theatre">
         <div class="theatre-head">
           <h2>${esc(name)}</h2>
-          <span class="meta">${list.length} showing${list.length > 1 ? "s" : ""} · ${good} ${seatWord()}</span>
+          <span class="meta">${meta}</span>
         </div>
         ${rows}
+        ${rest.length ? theatreSoldOut(rest) : ""}
       </section>`);
   }
-
-  if (unusable.length) html.push(soldOutBlock(unusable));
 
   main.innerHTML = html.join("");
 
@@ -1390,6 +1400,10 @@ function render() {
 
   if (anySoldOut) {
     showBanner("Every showing on this date is sold out. Try another date.");
+  } else if (noneFit) {
+    showBanner(
+      `No showing on this date has ${state.party} seats together. Try another date.`,
+    );
   } else {
     $("#banner").hidden = true;
   }
@@ -1401,17 +1415,30 @@ function render() {
   renderBest();
 }
 
-function seatWord() {
-  return state.party === 1 ? "good seats" : `seats for ${state.party}`;
+function seatWord(n = 2) {
+  if (state.party === 1) return n === 1 ? "good seat" : "good seats";
+  return n === 1 ? `seat for ${state.party}` : `seats for ${state.party}`;
 }
 
-function soldOutBlock(list) {
-  const label =
-    state.party === 1
-      ? `${list.length} sold-out showing${list.length === 1 ? "" : "s"}`
-      : `${list.length} showing${list.length === 1 ? "" : "s"} can’t fit ${state.party}`;
+function theatreDeadMeta(list) {
+  const plural = list.length === 1 ? "" : "s";
+  const anySeat = list.some((x) => (x.counts?.goodSeats ?? 0) > 0);
+  if (state.party > 1 && anySeat) {
+    return `${list.length} showing${plural} · none fit ${state.party}`;
+  }
+  return `${list.length} showing${plural} · all sold out`;
+}
+
+// A theatre's unusable rows, kept under the venue they belong to. Splitting the
+// count tells a pair whether the room is gone or merely down to singles.
+function theatreSoldOut(list) {
+  const dead = list.filter((x) => (x.counts?.goodSeats ?? 0) === 0).length;
+  const singles = list.length - dead;
+  const bits = [];
+  if (dead) bits.push(`${dead} sold out`);
+  if (singles) bits.push(`${singles} single${singles === 1 ? "" : "s"} only`);
   return `<details class="soldout">
-    <summary>${label} — show</summary>
+    <summary>${bits.join(" · ")} — show</summary>
     <div class="soldout-rows">${list.map(rowHtml).join("")}</div>
   </details>`;
 }

@@ -1617,6 +1617,16 @@ body::before {
 .soldout[open] > summary::before { content: "\25BE  "; }
 .soldout-rows .row { opacity: .72; }
 
+/* Inside a theatre card the strip is a footer, not a second card. */
+.theatre .soldout {
+  margin: 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+}
+.theatre .soldout > summary { padding: 10px 16px; font-size: 12px; }
+.theatre .soldout-rows .row { background: var(--panel); }
+
 /* ---------- difficulty in the modal ---------- */
 
 .modal-diff {
