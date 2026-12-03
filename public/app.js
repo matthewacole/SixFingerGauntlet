@@ -2050,10 +2050,8 @@ async function initLedger() {
   $("#ledger").hidden = false;
 
   try {
-    const res = await fetch("data/events.json", { cache: "no-store" });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const tape = await res.json();
-    ledger.entries = (tape?.events ?? []).map(([id, label, sessionId, t, c]) => ({
+    const tape = await loadEvents();
+    ledger.entries = tape.map(([id, label, sessionId, t, c]) => ({
       id: String(id),
       label: String(label),
       sessionId: String(sessionId),
