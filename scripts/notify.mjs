@@ -41,6 +41,7 @@ const SENT_MAX = 60;         // audit-log entries kept (newest last)
 
 const DEFAULT_CONFIG = {
   enabled: true,
+  newScreenings: true,
   theatres: [7130, 7260, 7402, 7400],
   excludeFormats: [],
   threshold: 1,
@@ -240,7 +241,11 @@ async function main() {
     if (!had) {
       const first = Date.parse(s.firstSeen ?? "");
       // Older indexes carry no firstSeen — fall back to snapshot membership.
-      if (!Number.isFinite(first) || first === runMs) news.push(s);
+      // The toggle only mutes the push: identity and the baseline keep
+      // recording new sessions, so turning it back on cannot replay old drops.
+      if (cfg.newScreenings !== false && (!Number.isFinite(first) || first === runMs)) {
+        news.push(s);
+      }
       continue;
     }
     if (cur == null || prevSessions[s.id] == null) continue; // unknown on either side — baseline only

@@ -173,6 +173,17 @@
         </div>
       </fieldset>
 
+      <div class="set-block">
+        <span class="set-label">Notify me about</span>
+        <label class="switch-row">
+          <input type="checkbox" id="alertNewScreenings" checked>
+          <span class="switch" aria-hidden="true"></span>
+          <span class="switch-label">New screenings
+            <span class="switch-sub">Showtimes Cineplex adds later. They still appear on the site when this is off.</span>
+          </span>
+        </label>
+      </div>
+
       <fieldset class="set-block">
         <legend class="set-label">Never alert for these formats <span class="set-hint">everything else alerts</span></legend>
         <div class="chips" id="alertFormats"></div>
@@ -240,7 +251,7 @@
     <details class="notify-detail">
       <summary>What triggers an alert</summary>
       <ul>
-        <li>A <strong>new showtime</strong> or a <strong>new date</strong> appears.</li>
+        <li>A <strong>new showtime</strong> or a <strong>new date</strong> appears — unless <em>New screenings</em> is switched off.</li>
         <li>A showtime <strong>disappears</strong> for two refreshes in a row — a brief Cineplex flicker stays quiet.</li>
         <li>Good seats in one showing jump by <strong><span id="thresholdText">1</span> or more</strong> at once.</li>
         <li>Only the theatres ticked above push alerts. The rest still appear on the site.</li>

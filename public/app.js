@@ -28,6 +28,7 @@ const NEW_WINDOW_MS = 12 * 3600 * 1000;
 // Fallback if alert-config.json can't be loaded.
 const DEFAULT_ALERT = {
   enabled: true,
+  newScreenings: true,
   theatres: [7130, 7260, 7402, 7400],
   excludeFormats: [],
   threshold: 1,
@@ -389,6 +390,10 @@ function wireNotifyPanel() {
     });
   });
 
+  // --- new-screening push toggle ---
+  const newScreenings = $("#alertNewScreenings");
+  if (newScreenings) newScreenings.addEventListener("change", onRuleChange);
+
   // --- clear shortcuts ---
   $("#clearFormats").addEventListener("click", () => {
     $$("#alertFormats .chip").forEach((b) => b.setAttribute("aria-pressed", "false"));
@@ -481,6 +486,7 @@ function testMessage(cfg) {
     "",
     `Watching ${n} theatre${n === 1 ? "" : "s"}.`,
     `Alert when one showing gains ${cfg.threshold}+ good seat${cfg.threshold === 1 ? "" : "s"} at once.`,
+    `New screenings: ${cfg.newScreenings ? "on" : "off"}.`,
     fmt,
     urgent,
     "",
@@ -562,6 +568,10 @@ function renderAlertSettings() {
     fbox.appendChild(b);
   }
   syncFormatClear();
+
+  // --- new-screening push toggle ---
+  const newScreenings = $("#alertNewScreenings");
+  if (newScreenings) newScreenings.checked = cfg.newScreenings !== false;
 
   // --- threshold ---
   $("#alertThreshold").value = String(cfg.threshold ?? 1);
@@ -656,6 +666,9 @@ function collectAlertConfig() {
 
   return {
     enabled: state.alert?.enabled ?? true,
+    newScreenings: $("#alertNewScreenings")
+      ? $("#alertNewScreenings").checked
+      : state.alert?.newScreenings !== false,
     theatres,
     excludeFormats,
     threshold,
@@ -682,6 +695,7 @@ function saveAlertConfig() {
   msg.textContent = cfg.theatres.length === 0
     ? "Saved on this device — but no theatres selected, so nothing will alert."
     : `Saved on this device. ${cfg.theatres.length} theatre(s), threshold ${cfg.threshold}` +
+      (cfg.newScreenings ? "" : ", new screenings off") +
       (cfg.excludeFormats.length ? `, avoiding ${cfg.excludeFormats.length} format(s)` : "") +
       (cfg.priorityDates.length ? `, urgent on ${cfg.priorityDates.join(", ")}` : "") +
       ". Copy or download the JSON to publish it.";
@@ -716,6 +730,9 @@ function renderRuleSummary() {
   box.innerHTML = `
     <div class="nsum-line"><span class="nsum-k">Theatres</span><span class="nsum-v">${
       n ? `${n} selected` : '<em>none — no alerts will send</em>'
+    }</span></div>
+    <div class="nsum-line"><span class="nsum-k">New shows</span><span class="nsum-v">${
+      cfg.newScreenings ? "alert" : "off — site only"
     }</span></div>
     <div class="nsum-line"><span class="nsum-k">Trigger</span><span class="nsum-v">${
       cfg.threshold
@@ -755,6 +772,8 @@ function renderAlertPreview() {
         cfg.excludeFormats.length
           ? ` · skipping ${esc(cfg.excludeFormats.join(", "))}`
           : ""
+      }${
+        cfg.newScreenings ? "" : " · new screenings off"
       }</div>
     </div>`;
 }
@@ -788,6 +807,7 @@ function updateDraftState() {
 function configSignature(cfg) {
   return JSON.stringify({
     enabled: cfg.enabled !== false,
+    newScreenings: cfg.newScreenings !== false,
     theatres: [...(cfg.theatres ?? [])].map(Number).sort((a, b) => a - b),
     excludeFormats: [...(cfg.excludeFormats ?? [])].map((f) => String(f).toLowerCase()).sort(),
     threshold: Number(cfg.threshold ?? 1),
