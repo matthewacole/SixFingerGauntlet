@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-04T10:06:09.453Z",
+  "generatedAt": "2026-12-04T10:20:13.399Z",
   "film": {
     "id": 34362,
     "slug": "avengers-doomsday",
@@ -1048,11 +1048,12 @@
       "hasSeatMap": true,
       "counts": {
         "total": 283,
-        "open": 256,
+        "open": 254,
         "filtered": 71,
         "openFiltered": 71,
         "broken": 0,
         "runs": [
+          16,
           13,
           12,
           11,
@@ -1063,10 +1064,9 @@
           6,
           4,
           4,
-          4,
           4
         ],
-        "goodSeats": 185
+        "goodSeats": 183
       },
       "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=258622&VistaHOCategoryCode=0000000004&LocationId=7115&IsSeriesShowtime=False&utm_medium=showtimesapi",
       "firstSeen": "2026-12-04T02:43:20.482Z"
@@ -2034,7 +2034,7 @@
       "hasSeatMap": true,
       "counts": {
         "total": 283,
-        "open": 246,
+        "open": 245,
         "filtered": 71,
         "openFiltered": 71,
         "broken": 0,
@@ -2052,7 +2052,7 @@
           4,
           4
         ],
-        "goodSeats": 175
+        "goodSeats": 174
       },
       "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=258624&VistaHOCategoryCode=0000000004&LocationId=7115&IsSeriesShowtime=False&utm_medium=showtimesapi",
       "firstSeen": "2026-12-04T02:43:20.482Z"
@@ -9246,14 +9246,12 @@
       "hasSeatMap": true,
       "counts": {
         "total": 211,
-        "open": 41,
+        "open": 40,
         "filtered": 40,
         "openFiltered": 40,
         "broken": 1,
-        "runs": [
-          1
-        ],
-        "goodSeats": 1
+        "runs": [],
+        "goodSeats": 0
       },
       "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=407179&VistaHOCategoryCode=0000000001&LocationId=7199&IsSeriesShowtime=False&utm_medium=showtimesapi",
       "firstSeen": "1970-01-01T00:00:00.000Z"
