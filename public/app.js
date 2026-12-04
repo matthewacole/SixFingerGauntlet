@@ -56,6 +56,7 @@ const FORMAT_ORDER = [
 const HI = new Set(["UltraAVX", "IMAX", "3D", "D-BOX", "ScreenX", "Dolby Atmos"]);
 
 const DOW = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const MONTH = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 // ---------------------------------------------------------------------------
 // Difficulty model constants
@@ -105,13 +106,18 @@ const VENUE_MIN_SHOWINGS = 3;
 const VENUE_MIN_CAPACITY = 500;
 const LIVE_POLL_MS = 30000;
 
+// Six bands, decided by usable-seat supply (see difficultyOf). The score only
+// orders showings inside a band, so a 30+ seat room can never be called hard.
 const DIFF_BANDS = [
-  { min: 80, label: "Very hard", cls: "d4" },
-  { min: 65, label: "Hard", cls: "d3" },
-  { min: 45, label: "Moderate", cls: "d2" },
-  { min: 25, label: "Easier", cls: "d1" },
-  { min: 0, label: "Easy", cls: "d0" },
+  { label: "Freely available", lo: 0, hi: 24, cls: "d1" },
+  { label: "Act Soon", lo: 25, hi: 49, cls: "d2" },
+  { label: "Tight", lo: 50, hi: 69, cls: "d3" },
+  { label: "Hard", lo: 70, hi: 89, cls: "d4" },
+  { label: "Very hard", lo: 90, hi: 99, cls: "d5" },
+  { label: "Sold out", lo: 100, hi: 100, cls: "d0" },
 ];
+
+const BAND_BY_LABEL = Object.fromEntries(DIFF_BANDS.map((b) => [b.label, b]));
 
 // ---------------------------------------------------------------------------
 // Boot
@@ -153,6 +159,7 @@ async function boot() {
   renderSortChips();
   renderHideChips();
   wireFilterSheet();
+  wireDiffTips();
   render();
   wireNotifyPanel();
   ledger.ready = initLedger();
@@ -1140,10 +1147,10 @@ function loadEvents(fresh = false) {
 // ---------------------------------------------------------------------------
 // Difficulty: how hard is it to get into this showing?
 //
-// Priors (date, time, format, distance) are set from the campaign's demand
-// shape; the turnover term is measured from the seat ledger. Turnover is
-// deliberately capped and confidence-weighted: the ledger is days old and a
-// venue with five claims should not outrank a venue with eighty.
+// Seat supply decides the band; date, time, format and distance only shift the
+// number inside that band. Venue turnover from the seat ledger is shown as
+// context, never scored, because the ledger is days old and a venue with five
+// claims should not outrank one with eighty.
 // ---------------------------------------------------------------------------
 
 const diff = { model: null, supply: null };
@@ -1401,81 +1408,309 @@ function fitsParty(s, party = state.party) {
   return Array.isArray(runs) && runs.some((r) => r >= party);
 }
 
-function capacityPoints(s, party) {
-  const c = s.counts;
-  const goodCap = Math.max((c.total ?? 0) - (c.filtered ?? 0), 1);
-  const exhaustion = 1 - goodSeatsFor(s, party) / goodCap;
-  let p =
-    exhaustion >= 0.99 ? 14
-    : exhaustion >= 0.95 ? 12
-    : exhaustion >= 0.9 ? 9
-    : exhaustion >= 0.8 ? 6
-    : exhaustion >= 0.65 ? 3
-    : 0;
-
-  // Bad seats are the endgame tell: when even the wheelchair and double-letter
-  // rows are gone, the room is scraped clean.
-  const junk = c.openFiltered ?? 0;
-  p += junk === 0 ? 5 : junk <= 4 ? 3 : junk <= 14 ? 1 : junk <= 39 ? -1 : -3;
-
-  p = Math.max(-3, Math.min(19, p));
-  const vip = s.isVip || (s.experienceTypes ?? []).includes("VIP 19+");
-  // A 60-seat VIP room at 95% full is normal; a 400-seat hall at 95% is not.
-  return Math.round(p * (vip ? 0.7 : 1));
+// Supply decides the band. These thresholds are the published rule: 30+ is
+// always freely available, and the tail steps down by how few usable seats are
+// left. party is already folded into `seats`, so nothing else can move a band.
+function bandForSeats(seats) {
+  if (seats <= 0) return "Sold out";
+  if (seats >= 30) return "Freely available";
+  if (seats >= 15) return "Act Soon";
+  if (seats >= 8) return "Tight";
+  if (seats >= 3) return "Hard";
+  return "Very hard";
 }
 
-function turnoverPoints(s) {
-  const m = diff.model;
-  if (!m) return 0;
-  const t = m.theatre.get(String(s.theatreId));
-  if (!t) return 0;
-  const own = m.session.get(String(s.id));
-  const dwell = own ? 0.5 * own.dwell + 0.5 * t.dwell : t.dwell;
-  const raw = 20 * Math.log2(m.global / Math.max(dwell, 1));
-  const conf = Math.min(1, t.n / (t.n + 10));
-  return Math.max(-25, Math.min(25, raw * conf));
+function bandForSupply(seats, run) {
+  const band = bandForSeats(seats);
+  if (band === "Freely available" || band === "Sold out" || run == null) return band;
+  // A block a group can actually sit in rescues a thin room, but only upward.
+  if (run >= 5) return "Act Soon";
+  if (run >= 3 && band !== "Act Soon") return "Tight";
+  return band;
 }
 
+// Piecewise map from usable seats to a score that spans its band exactly.
+function seatScoreFor(seats) {
+  if (seats <= 0) return 100;
+  if (seats >= 30) return Math.max(0, 24 - (seats - 30) * 0.8);
+  if (seats >= 15) return 25 + (29 - seats) * (24 / 14);
+  if (seats >= 8) return 50 + (14 - seats) * (19 / 6);
+  if (seats >= 3) return 70 + (7 - seats) * (19 / 4);
+  return 90 + (2 - seats) * 9;
+}
+
+// Demand, time, format and distance never change a band. They only nudge the
+// number inside it, symmetrically, by at most five points.
+function slotPressure(s) {
+  const day = clamp01(dayPointsFor(s) / DAY_POINTS);
+  const time = clamp01((timePoints(s.start) - 5) / 9);
+  const fmt = clamp01((formatPoints(s) - 2) / 25);
+  const loc = clamp01((locationPoints(s) - 2) / 14);
+  return (day + time + fmt + loc) / 4;
+}
+
+// Seat supply and contiguity decide the band; the number is supply plus a
+// small symmetric slot nudge. No other component can lift or drop the band.
 function difficultyOf(s, party = state.party) {
   if (!s.counts || !s.counts.total) return null;
+  const c = s.counts;
+  const seats = goodSeatsFor(s, party);
+  const runs = Array.isArray(c.runs) ? c.runs : null;
+  const run = runs ? (runs[0] ?? 0) : null;
+  const bandKey = bandForSupply(seats, run);
+  const band = BAND_BY_LABEL[bandKey];
+
   const day = dayPointsFor(s);
   const time = timePoints(s.start);
   const fmt = formatPoints(s);
   const loc = locationPoints(s);
-  const turn = turnoverPoints(s);
-  const cap = capacityPoints(s, party);
-  const score = Math.max(0, Math.min(100, Math.round(day + time + fmt + loc + turn + cap)));
-  const band = DIFF_BANDS.find((b) => score >= b.min);
-  return { score, band: band.label, cls: band.cls, day, time, fmt, loc, turn, cap };
+  const pressure = slotPressure(s);
+  const adjustable = bandKey !== "Sold out" && bandKey !== "Freely available";
+  const adj = adjustable ? Math.round((pressure - 0.5) * 10) : 0;
+
+  let score = seatScoreFor(seats);
+  if (bandKey === "Sold out") score = 100;
+  else if (adjustable) score = Math.max(band.lo, Math.min(band.hi, Math.round(score + adj)));
+  else score = Math.max(band.lo, Math.min(band.hi, Math.round(score)));
+
+  // No two seats together ranks at the hard end of the band, but cannot leave it.
+  if (run === 1 && seats >= 3 && bandKey !== "Sold out") {
+    score = Math.min(band.hi, score + 8);
+  }
+
+  return {
+    score, band: band.label, cls: band.cls, seats, run, bandKey,
+    day, time, fmt, loc, pressure, adj,
+  };
 }
 
-function difficultyDetail(s, party = state.party) {
-  const d = difficultyOf(s, party);
+function difficultySummary(s, d = difficultyOf(s), party = state.party) {
   if (!d) return "";
+  const seats = `${d.seats} usable seat${d.seats === 1 ? "" : "s"}`;
+  const block = d.run == null || d.seats === 0 ? "" : `, biggest block ${d.run}`;
+  return `${d.band}, score ${d.score} of 100 - ${seats}${party > 1 ? ` for ${party}` : ""}${block}.`;
+}
+
+const BAND_RANGE_TEXT = {
+  "Freely available": "30+ seats",
+  "Act Soon": "15-29 seats",
+  "Tight": "8-14 seats",
+  "Hard": "3-7 seats",
+  "Very hard": "1-2 seats",
+  "Sold out": "0 seats",
+};
+
+function slotReasonBullets(s, d) {
+  const out = [];
   const h = new Date(s.start).getHours();
-  const slot = h >= 22 ? "late" : h >= 18 ? "evening" : h >= 12 ? "afternoon" : "morning";
-  const bits = [`${DOW[new Date(`${s.date}T12:00:00`).getDay()]} ${slot}`];
-  const fmt = primaryFormat(s);
-  if (fmt && fmt !== "zzz") bits.push(fmt);
+  const dayN = clamp01(d.day / DAY_POINTS);
+  const dayWord = dayN >= 0.8 ? "one of the busiest dates" : dayN >= 0.55 ? "a busy date" : dayN >= 0.35 ? "an average date" : "one of the quieter dates";
+  out.push(`Date: ${dateFull(s.date)} is ${dayWord} in the live demand model.`);
+
+  const timeWord = h >= 18 && h < 22 ? "prime-evening show" : h >= 22 ? "late show" : h >= 17 ? "early-evening show" : h >= 12 && h < 17 ? "afternoon matinee" : "morning show";
+  const article = /^[aeiou]/.test(timeWord) ? "an" : "a";
+  out.push(`Time: ${fmtTime(s.start)} is ${article} ${timeWord}.`);
+
+  const fmtName = (s.experienceTypes ?? []).join(" + ") || "Standard";
+  const fmtWord = d.fmt >= 20 ? "a premium, high-demand format" : d.fmt >= 10 ? "a mid-demand format" : "a lower-demand format";
+  out.push(`Format: ${fmtName} - ${fmtWord}.`);
+
   const km = kmFromCore(s.theatreId);
-  if (km != null) bits.push(km <= 2 ? "downtown" : `${Math.round(km)} km out`);
+  if (km != null) {
+    const locWord = km <= 2 ? "downtown, the most contested area" : km <= 10 ? "inside the core, moderately contested" : km <= 18 ? "outside the core" : "well outside the core, the least contested";
+    out.push(`Location: ${Math.round(km)} km from Yonge-Dundas - ${locWord}.`);
+  }
+  return out;
+}
 
-  const c = s.counts;
-  const goodCap = Math.max(c.total - c.filtered, 1);
-  bits.push(`${Math.round(100 * (1 - goodSeatsFor(s, party) / goodCap))}% of room gone`);
+function difficultyReasons(s, d = difficultyOf(s), party = state.party) {
+  if (!d) return [];
+  const c = s.counts ?? {};
+  const out = [];
+  const signed = (n) => (n > 0 ? `+${n}` : `${n}`);
 
-  const supply = venueSupply(s) ?? diff.supply?.dates.get(s.date);
-  if (supply) {
-    const pace = supply.sold > 0 ? ` · ${supply.sold} sold/24h` : "";
-    bits.push(
-      `${Math.round(supply.fill * 100)}% of ${venueSupply(s) ? "venue" : "date"} gone${pace}`,
-    );
+  // What put it in this band.
+  if (d.band === "Sold out") {
+    out.push(party > 1
+      ? `No block of ${party} good seats is open right now, so there is nothing you can book together.`
+      : "No good seats are open right now, so the band is Sold out.");
+  } else if (d.band === "Freely available") {
+    out.push("30 or more usable seats are open, so the band is locked to Freely available.");
+  } else if (d.run != null && d.run >= 5 && d.seats < 15) {
+    out.push(`Only ${d.seats} usable seats are open, but the biggest block is ${d.run} - enough to sit together - so the block rule caps this at ${d.band}.`);
+  } else if (d.run != null && d.run >= 3 && d.seats < 8) {
+    out.push(`Only ${d.seats} usable seats are open, but ${d.run} sit together, so the block rule lifts this to ${d.band}.`);
+  } else {
+    out.push(`${d.seats} usable seat${d.seats === 1 ? "" : "s"} puts this in ${d.band} (${BAND_RANGE_TEXT[d.band]}).`);
+  }
+
+  // Party.
+  out.push(party > 1
+    ? `You asked for ${party} seats together, so only blocks of ${party} or more count.`
+    : "Party of 1: every good seat counts, including singles.");
+
+  // Count and room.
+  const cap = Math.max((c.total ?? 0) - (c.filtered ?? 0), 1);
+  const good = Math.min(c.goodSeats ?? d.seats, cap);
+  const gone = good > 0 ? Math.min(99, Math.round(100 * (1 - good / cap))) : 100;
+  out.push(`${good} of ${cap} bookable seats are still open - ${gone}% of the room is gone.`);
+  if (party > 1 && good !== d.seats) {
+    out.push(`Of those, ${d.seats} sit in a block of ${party} or more.`);
+  }
+
+  // Contiguity detail.
+  if (d.seats > 0 && d.run != null) {
+    if (d.run === 1) out.push("Every usable seat is a single: no two good seats sit side by side.");
+    else if (d.run === 2) out.push("The biggest block together is 2 seats, so this only works for pairs.");
+    else out.push(`The biggest block together is ${d.run} seats.`);
+  }
+
+  // Slot pressure.
+  if (d.band !== "Sold out" && d.band !== "Freely available") {
+    const word = d.adj > 0 ? "busier than average" : d.adj < 0 ? "quieter than average" : "about average";
+    out.push(`Slot pressure ${signed(d.adj)} of +/-5 (${word}) moves the number inside the band, never the band itself.`);
+    out.push(...slotReasonBullets(s, d));
+    const base = Math.round(seatScoreFor(d.seats));
+    out.push(`Score ${d.score} of 100 inside ${d.band}: seat count contributes ${base}, slot pressure ${signed(d.adj)}, then the total is clamped to the band.`);
+  } else if (d.band === "Freely available") {
+    out.push(`Score ${d.score}: seat count only. Slot pressure is not applied to Freely available.`);
+  }
+
+  // Venue-level context.
+  const v = venueSupply(s);
+  if (v) {
+    const fill = v.fill >= 1 || d.seats === 0 ? 100 : Math.min(99, Math.round(v.fill * 100));
+    out.push(`Across this venue (all its screens) on this date, ${fill}% of seats are already gone${v.sold > 0 ? ` and ${v.sold} sold in the last 24 hours` : ""}.`);
   }
 
   const t = diff.model?.theatre.get(String(s.theatreId));
-  if (t) bits.push(`seats go in ~${Math.round(t.dwell)} min here`);
+  if (t && Number.isFinite(t.dwell)) out.push(`Seats at this venue have been going about every ${Math.round(t.dwell)} minutes.`);
 
-  return `${d.band} ${d.score}${party > 1 ? ` for ${party}` : ""} · ${bits.slice(0, 6).join(" · ")}`;
+  // Sold-out escape hatch.
+  if (d.band === "Sold out" && party > 1 && (c.goodSeats ?? 0) > 0) {
+    out.push(`${c.goodSeats} good seat${c.goodSeats === 1 ? "" : "s"} exist here, but none sit together in a block of ${party}. A smaller party would see them.`);
+  }
+  if (d.band === "Sold out" && (c.goodSeats ?? 0) === 0) {
+    out.push("This is a snapshot: Cineplex can release or reclaim seats, so check again closer to showtime.");
+  }
+
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// Difficulty hover card
+// ---------------------------------------------------------------------------
+
+let diffTipTimer = null;
+
+function diffTipHtml(s, d, party) {
+  const reasons = difficultyReasons(s, d, party);
+  const lead = `${d.seats} usable seat${d.seats === 1 ? "" : "s"}${party > 1 ? ` for ${party}` : ""}${d.run != null && d.seats > 0 ? ` - biggest block ${d.run}` : ""}`;
+  return `
+    <div class="dt-head">
+      <span class="dt-band ${d.cls}">${esc(d.band)}</span>
+      <span class="dt-score">${d.score}<span class="dt-of">/100</span></span>
+    </div>
+    <p class="dt-lead">${esc(lead)}</p>
+    <ul class="dt-list">${reasons.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>
+    <p class="dt-foot">Band follows the seats left. The number orders showings inside the band, with up to +/-5 slot pressure.</p>`;
+}
+
+function positionDiffTip(el, tip) {
+  const r = el.getBoundingClientRect();
+  const gap = 8;
+  const pad = 12;
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+
+  // Prefer below the badge - it reads as a caption - unless that side is
+  // cramped. Only when neither side fits the card do we clamp and scroll.
+  const roomBelow = vh - r.bottom - gap - pad;
+  const roomAbove = r.top - gap - pad;
+  const belowIsBetter = roomBelow >= 300 || roomBelow >= roomAbove;
+  const room = Math.max(120, belowIsBetter ? roomBelow : roomAbove);
+  tip.style.maxHeight = `${Math.min(540, room)}px`;
+
+  const tw = tip.offsetWidth;
+  const th = Math.min(tip.offsetHeight, Math.min(540, room));
+  let left = r.left + r.width / 2 - tw / 2;
+  left = Math.max(pad, Math.min(vw - tw - pad, left));
+  let top = belowIsBetter ? r.bottom + gap : r.top - gap - th;
+  top = Math.max(pad, Math.min(vh - th - pad, top));
+  tip.style.left = `${Math.round(left)}px`;
+  tip.style.top = `${Math.round(top)}px`;
+}
+
+function showDiffTip(el) {
+  const tip = $("#diffTip");
+  if (!tip || !state.index) return;
+  const s = state.index.sessions.find((x) => String(x.id) === el.dataset.diff);
+  if (!s) return;
+  const d = difficultyOf(s, state.party);
+  if (!d) return;
+  clearTimeout(diffTipTimer);
+  tip.innerHTML = diffTipHtml(s, d, state.party);
+  tip.hidden = false;
+  tip.dataset.for = el.dataset.diff;
+  positionDiffTip(el, tip);
+}
+
+function hideDiffTip() {
+  clearTimeout(diffTipTimer);
+  const tip = $("#diffTip");
+  if (!tip) return;
+  tip.hidden = true;
+  tip.dataset.for = "";
+}
+
+function scheduleHideDiffTip() {
+  clearTimeout(diffTipTimer);
+  diffTipTimer = setTimeout(hideDiffTip, 140);
+}
+
+function wireDiffTips() {
+  const tip = $("#diffTip");
+  if (!tip) return;
+
+  document.addEventListener("pointerover", (e) => {
+    const el = e.target instanceof Element ? e.target.closest("[data-diff]") : null;
+    if (!el) return;
+    if (tip.hidden || tip.dataset.for !== el.dataset.diff) showDiffTip(el);
+  });
+  document.addEventListener("pointerout", (e) => {
+    const el = e.target instanceof Element ? e.target.closest("[data-diff]") : null;
+    if (!el) return;
+    const to = e.relatedTarget;
+    if (to instanceof Node && el.contains(to)) return;
+    scheduleHideDiffTip();
+  });
+
+  document.addEventListener("focusin", (e) => {
+    const el = e.target instanceof Element ? e.target.closest("[data-diff]") : null;
+    if (el && (tip.hidden || tip.dataset.for !== el.dataset.diff)) showDiffTip(el);
+  });
+  document.addEventListener("focusout", (e) => {
+    const el = e.target instanceof Element ? e.target.closest("[data-diff]") : null;
+    if (el) scheduleHideDiffTip();
+  });
+
+  tip.addEventListener("pointerenter", () => clearTimeout(diffTipTimer));
+  tip.addEventListener("pointerleave", hideDiffTip);
+
+  document.addEventListener("pointerdown", (e) => {
+    const t = e.target instanceof Element ? e.target : null;
+    if (t && (t.closest("[data-diff]") || tip.contains(t))) return;
+    hideDiffTip();
+  });
+
+  window.addEventListener("scroll", (e) => {
+    if (e.target instanceof Node && tip.contains(e.target)) return;
+    hideDiffTip();
+  }, true);
+  window.addEventListener("resize", hideDiffTip);
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") hideDiffTip();
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -1483,6 +1718,7 @@ function difficultyDetail(s, party = state.party) {
 // ---------------------------------------------------------------------------
 
 function render() {
+  hideDiffTip();
   const main = $("#main");
   const s = state.index;
   const isPreview = state.date === s.film.preview;
@@ -1678,7 +1914,7 @@ function renderBest() {
 }
 
 function diffBar(score) {
-  const on = score >= 80 ? 5 : score >= 65 ? 4 : score >= 45 ? 3 : score >= 25 ? 2 : 1;
+  const on = score >= 90 ? 5 : score >= 70 ? 4 : score >= 50 ? 3 : score >= 25 ? 2 : 1;
   return `<span class="dbar" aria-hidden="true">${[1, 2, 3, 4, 5]
     .map((i) => `<i class="${i <= on ? "on" : ""}"></i>`)
     .join("")}</span>`;
@@ -1721,7 +1957,7 @@ function rowHtml(x) {
 
   const d = difficultyOf(x);
   const diffHtml = d
-    ? `<span class="diff ${d.cls}" title="${esc(difficultyDetail(x))}">` +
+    ? `<span class="diff ${d.cls}" data-diff="${esc(x.id)}" tabindex="0" aria-label="${esc(difficultySummary(x, d))}">` +
       `<span class="dlabel">${d.band}</span>${diffBar(d.score)}` +
       `<span class="dnum">${d.score}</span></span>`
     : "";
@@ -1775,12 +2011,13 @@ async function openMap(sessionId, seatLabel) {
   const diffEl = $("#modalDiff");
   if (diffEl) {
     if (d) {
-      const why = difficultyDetail(s).split(" · ").slice(1).join(" · ");
+      const why = difficultySummary(s, d);
       diffEl.hidden = false;
       diffEl.innerHTML =
-        `<span class="diff ${d.cls}"><span class="dlabel">${d.band}</span>` +
+        `<span class="diff ${d.cls}" data-diff="${esc(s.id)}" tabindex="0" aria-label="${esc(why)}">` +
+        `<span class="dlabel">${d.band}</span>` +
         `${diffBar(d.score)}<span class="dnum">${d.score}</span></span>` +
-        `<span class="diff-why">${esc(why)}${state.party > 1 ? ` · for ${state.party}` : ""}</span>`;
+        `<span class="diff-why">${esc(why)}</span>`;
     } else {
       diffEl.hidden = true;
     }
@@ -2181,6 +2418,11 @@ function buildChips(box, items, current, onPick) {
 function dateShort(iso) {
   const d = new Date(`${iso}T12:00:00`);
   return `${DOW[d.getDay()]} ${d.getDate()}`;
+}
+
+function dateFull(iso) {
+  const d = new Date(`${iso}T12:00:00`);
+  return `${DOW[d.getDay()]}, ${MONTH[d.getMonth()]} ${d.getDate()}`;
 }
 
 function fmtNum(n) {
