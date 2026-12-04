@@ -2473,6 +2473,7 @@ const LEDGER_SORTS = [
 ];
 
 const LEDGER_MAX_ROWS = 250;
+const LEDGER_THEATRE_ROWS = 18; // per venue in the theatre view — all 13 fit under the old cap
 const LS_LEDGER_SEEN = "doomsday.ledgerSeen";
 const PING_CHIP_MS = 48 * 3600 * 1000;
 
@@ -2480,8 +2481,11 @@ const ledger = {
   entries: [],
   filter: "open",
   day: "all",
+  theatre: "all",
   format: "all",
   sort: "time",
+  more: new Set(),      // theatres whose row cap has been lifted
+  collapsed: new Set(), // theatres the user folded up
   meta: new Map(),
   seen: null, // sessionId -> last activity the user has read; null = first ever visit
   sent: null, // alert audit log (sent.json)
@@ -2633,6 +2637,32 @@ function buildLedgerFilters() {
     },
   );
 
+  const theatres = [...new Set(
+    [...seen.values()]
+      .map((s) => (s?.theatreId == null ? "?" : String(s.theatreId)))
+      .filter(Boolean),
+  )].sort((a, b) => {
+    if (a === "?") return 1;
+    if (b === "?") return -1;
+    return shortName(theatreName(a)).localeCompare(shortName(theatreName(b)));
+  });
+
+  buildChips(
+    $("#ledgerTheatre"),
+    [
+      { id: "all", label: "All theatres" },
+      ...theatres.map((id) => ({
+        id,
+        label: id === "?" ? "Unknown" : shortName(theatreName(id)),
+      })),
+    ],
+    () => ledger.theatre,
+    (id) => {
+      ledger.theatre = id;
+      renderLedger();
+    },
+  );
+
   buildChips($("#ledgerSort"), LEDGER_SORTS, () => ledger.sort, (id) => {
     ledger.sort = id;
     renderLedger();
@@ -2673,6 +2703,11 @@ function renderLedger() {
   if (ledger.day !== "all") {
     rows = rows.filter((e) => ledger.meta.get(e.sessionId)?.date === ledger.day);
   }
+  if (ledger.theatre !== "all") {
+    rows = rows.filter(
+      (e) => String(ledger.meta.get(e.sessionId)?.theatreId ?? "?") === ledger.theatre,
+    );
+  }
   if (ledger.format !== "all") {
     rows = rows.filter((e) => {
       const s = ledger.meta.get(e.sessionId);
@@ -2692,6 +2727,11 @@ function renderLedger() {
       what,
       ledger.format === "all" ? "" : ledger.format,
       ledger.day === "all" ? "" : dateShort(ledger.day),
+      ledger.theatre === "all"
+        ? ""
+        : ledger.theatre === "?"
+          ? "unknown theatre"
+          : shortName(theatreName(ledger.theatre)),
     ].filter(Boolean);
 
     list.innerHTML = `<div class="ledger-empty">${esc(
@@ -2712,16 +2752,32 @@ function renderLedger() {
   list.classList.toggle("flat", ledger.sort === "time");
   list.innerHTML = view.html;
 
+  // Per-theatre expansion and folded sections survive filter/sort changes.
+  $$("[data-lg-more]", list).forEach((btn) =>
+    btn.addEventListener("click", () => {
+      ledger.more.add(btn.dataset.lgMore);
+      renderLedger();
+    }),
+  );
+  $$("details[data-lg-theatre]", list).forEach((d) =>
+    d.addEventListener("toggle", () => {
+      if (d.open) ledger.collapsed.delete(d.dataset.lgTheatre);
+      else ledger.collapsed.add(d.dataset.lgTheatre);
+    }),
+  );
+
   const noteBits = [];
-  if (ledger.day !== "all" || ledger.format !== "all") {
+  if (ledger.day !== "all" || ledger.format !== "all" || ledger.theatre !== "all") {
     noteBits.push(`${rows.length} of ${ledger.entries.length} seats`);
   } else {
     noteBits.push(`${rows.length} seat${rows.length === 1 ? "" : "s"}`);
   }
   if (ledger.sort === "theatre") {
-    noteBits.push(`${groups.length} showing${groups.length === 1 ? "" : "s"}`);
+    noteBits.push(`${view.theatreCount} theatre${view.theatreCount === 1 ? "" : "s"}`);
+    if (view.shownCount < rows.length) noteBits.push(`${view.shownCount} shown`);
+  } else if (rows.length > view.shownCount) {
+    noteBits.push(`newest ${view.shownCount} shown`);
   }
-  if (rows.length > view.shownCount) noteBits.push(`newest ${view.shownCount} shown`);
   note.textContent = noteBits.join(" · ");
 
   $$("[data-open]", list).forEach((el) =>
@@ -2787,7 +2843,8 @@ function flatRowHtml(e) {
 }
 
 // Theatre view: group under venue headings (A–Z), showings by start time,
-// seats newest-first inside each showing.
+// seats newest-first inside each showing. Every venue gets its own small budget
+// so the first few A–Z theatres cannot swallow the whole 250-row allowance.
 function theatreLedgerHtml(groups) {
   const byTheatre = new Map();
   for (const g of groups) {
@@ -2813,36 +2870,44 @@ function theatreLedgerHtml(groups) {
       return a.name.localeCompare(b.name);
     });
 
-  let remaining = LEDGER_MAX_ROWS;
   let shownCount = 0;
   const html = [];
 
   for (const block of blocks) {
-    if (remaining <= 0) break;
-
     const seats = block.list.reduce((n, g) => n + g.entries.length, 0);
     const open = block.list.reduce((n, g) => n + g.open, 0);
+    const expanded = ledger.more.has(block.id);
+    let remaining = expanded ? LEDGER_MAX_ROWS : LEDGER_THEATRE_ROWS;
+    let blockShown = 0;
     const inner = [];
 
     for (const g of block.list) {
       if (remaining <= 0) break;
       const take = g.entries.slice(0, remaining);
       remaining -= take.length;
+      blockShown += take.length;
       shownCount += take.length;
       inner.push(ledgerGroupHtml(g, take));
     }
 
+    const hidden = seats - blockShown;
+    const more = hidden > 0 && !expanded
+      ? `<button class="mini lg-more" type="button" data-lg-more="${esc(block.id)}">show ${hidden} more</button>`
+      : "";
+
     html.push(
-      `<section class="lg-theatre">` +
-        `<div class="lg-theatre-head"><span>${esc(block.name)}</span>` +
+      `<details class="lg-theatre" data-lg-theatre="${esc(block.id)}"` +
+        `${ledger.collapsed.has(block.id) ? "" : " open"}>` +
+        `<summary class="lg-theatre-head"><span>${esc(block.name)}</span>` +
         `<span class="meta">${block.list.length} showing${block.list.length === 1 ? "" : "s"} · ` +
-        `${seats} seat${seats === 1 ? "" : "s"} · ${open} open</span></div>` +
+        `${seats} seat${seats === 1 ? "" : "s"} · ${open} open</span></summary>` +
         inner.join("") +
-        `</section>`,
+        more +
+        `</details>`,
     );
   }
 
-  return { html: html.join(""), shownCount };
+  return { html: html.join(""), shownCount, theatreCount: blocks.length };
 }
 
 function showingStart(g) {
