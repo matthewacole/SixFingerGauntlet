@@ -617,9 +617,16 @@ async function main() {
       // "On sale" means the ticketing system is serving this showing, not that
       // seats are left. A 204/404/empty response is listed-but-not-yet-
       // purchasable; a sold-out showtime is on sale with nothing left.
+      //
+      // The Dec 17 placeholders were the exception that proves the rule: the
+      // API said `isSoldOut: true` while every seat still read Available. That
+      // contradiction is not a real on-sale, so it starts a watch instead of
+      // claiming a full room is purchasable.
+      const contradictory = Boolean(session.isSoldOut) && seatMap.counts.open > 0;
       const onSale =
-        Boolean(session.isSoldOut) ||
-        (seatMap.counts.total > 0 && seatMap.counts.open > 0);
+        !contradictory &&
+        (Boolean(session.isSoldOut) ||
+          (seatMap.counts.total > 0 && seatMap.counts.open > 0));
 
       indexSessions.push({
         id: session.id,
@@ -637,7 +644,7 @@ async function main() {
         isSoldOut: session.isSoldOut,
         hasSeatMap: true,
         onSale,
-        notOnSale: false,
+        notOnSale: contradictory,
         counts: seatMap.counts,
         bookingUrl: bookingUrl(session),
       });
