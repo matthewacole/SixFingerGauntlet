@@ -35,6 +35,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const INDEX_PATH = path.join(ROOT, "public", "data", "index.json");
 const CONFIG_PATH = path.join(ROOT, "public", "data", "alert-config.json");
 const STATE_PATH = path.join(ROOT, "state.json");
+const WATCH_PATH = path.join(ROOT, "watch.json");
 const EVENTS_PATH = path.join(ROOT, "public", "data", "events.json");
 const SENT_PATH = path.join(ROOT, "public", "data", "sent.json");
 const SENT_MAX = 60;         // audit-log entries kept (newest last)
@@ -42,6 +43,7 @@ const SENT_MAX = 60;         // audit-log entries kept (newest last)
 const DEFAULT_CONFIG = {
   enabled: true,
   newScreenings: true,
+  twoStageAlerts: true,
   theatres: [7130, 7260, 7402, 7400],
   excludeFormats: [],
   threshold: 1,
@@ -171,6 +173,7 @@ async function main() {
   const cfg = { ...DEFAULT_CONFIG, ...(await loadJson(CONFIG_PATH) ?? {}) };
   const index = await loadJson(INDEX_PATH);
   const events = await loadJson(EVENTS_PATH);
+  const watch = await loadJson(WATCH_PATH);
 
   if (!index || !Array.isArray(index.sessions)) {
     log("no usable index.json — nothing to do");
@@ -222,7 +225,29 @@ async function main() {
     (s) => wantTheatres.has(Number(s.theatreId)) && wantDates.has(s.date),
   );
 
+  // Second-stage alerts: a showing that was listed but not purchasable, and
+  // has now had its first seat taken. The watch record is written by
+  // fetch.mjs; `firstSaleAt` is the proof, not "the seat map appeared".
+  const byId = new Map((index.sessions ?? []).map((s) => [String(s.id), s]));
+  const watchSessions = watch?.sessions ?? {};
+  const onSale = [];
+  if (cfg.newScreenings !== false && cfg.twoStageAlerts !== false) {
+    for (const [id, w] of Object.entries(watchSessions)) {
+      if (!w?.firstSaleAt || w.notifiedOnSale) continue;
+      const s = byId.get(id);
+      if (!s || !s.onSale) continue;
+      if (!wantTheatres.has(Number(s.theatreId)) || !wantDates.has(s.date)) continue;
+      if (isExcluded(s)) continue;
+      // A sold-out showing is not "buy now"; the first alert already covered it.
+      if ((s.counts?.open ?? 0) <= 0) continue;
+      const startMs = Date.parse(s.start ?? "");
+      if (Number.isFinite(startMs) && startMs <= Date.now()) continue;
+      onSale.push({ id, s, w });
+    }
+  }
+
   const news = [];
+  const onSaleIds = new Set(onSale.map((a) => String(a.id)));
   const jumps = [];
   const removed = [];
   const prevSessions = prev.sessions ?? {};
@@ -234,6 +259,9 @@ async function main() {
 
   for (const s of scope) {
     if (isExcluded(s)) continue;                 // never alerts; baseline still records it
+    // A showing that already has a "now on sale" line should not also appear
+    // as a heads-up in the same message.
+    if (onSaleIds.has(String(s.id))) continue;
 
     const cur = s.counts?.goodSeats ?? null;
     const had = Object.prototype.hasOwnProperty.call(prevSessions, s.id);
@@ -243,7 +271,18 @@ async function main() {
       // Older indexes carry no firstSeen — fall back to snapshot membership.
       // The toggle only mutes the push: identity and the baseline keep
       // recording new sessions, so turning it back on cannot replay old drops.
-      if (cfg.newScreenings !== false && (!Number.isFinite(first) || first === runMs)) {
+      //
+      // `first >= prev.generatedAt` (rather than `first === runMs`) lets a new
+      // screening retry when the previous run's send failed and state.json was
+      // therefore not committed. A flickering old id has firstSeen from before
+      // the last committed baseline, so it still cannot re-announce itself.
+      const prevMs = Date.parse(prev.generatedAt ?? "");
+      const isNewSinceBaseline = Number.isFinite(first)
+        ? Number.isFinite(prevMs)
+          ? first >= prevMs
+          : first === runMs
+        : true;
+      if (cfg.newScreenings !== false && isNewSinceBaseline) {
         news.push(s);
       }
       continue;
@@ -312,7 +351,12 @@ async function main() {
   const nextBaseline = buildBaseline(index, dataStale, prev, missing);
 
   // No triggers: commit the new baseline quietly.
-  if (news.length === 0 && removed.length === 0 && jumps.length === 0) {
+  if (
+    news.length === 0 &&
+    removed.length === 0 &&
+    jumps.length === 0 &&
+    onSale.length === 0
+  ) {
     await writeJson(STATE_PATH, nextBaseline);
     const pending = Object.keys(missing).length;
     log(
@@ -359,7 +403,8 @@ async function main() {
   let urgent =
     news.some((s) => prioDates.has(s.date)) ||
     removed.some((r) => prioDates.has(r.date)) ||
-    jumps.some((j) => prioDates.has(j.s.date));
+    jumps.some((j) => prioDates.has(j.s.date)) ||
+    onSale.some((a) => prioDates.has(a.s.date));
 
   // Group new screenings under their date. A schedule drop (Cineplex publishing
   // a whole day, or adding a late show to several venues) reads as one block
@@ -380,7 +425,8 @@ async function main() {
       lines.push(
         `  · ${fmtTime(s.start)} · ${shortName(s.theatreName)} · ${s.auditorium}` +
         (good == null ? "" : ` · ${good} good seat${good === 1 ? "" : "s"}`) +
-        pairNote(s),
+        pairNote(s) +
+        (s.notOnSale === true ? " · not on sale yet — checking" : ""),
       );
       newShown++;
     }
@@ -388,6 +434,38 @@ async function main() {
   const newsHidden = news.length - newShown;
   if (newsHidden > 0) {
     lines.push(`…and ${newsHidden} more new screening${newsHidden === 1 ? "" : "s"}`);
+  }
+  if (news.some((s) => s.notOnSale === true)) {
+    lines.push(
+      "Tickets may take a few minutes to become purchasable — we'll ping again when seats start selling.",
+    );
+  }
+
+  // Second-stage alerts. Group by date like NEW so a multi-theatre on-sale
+  // reads as one block. Only a real seat sale reaches this list; a seat map
+  // that merely appeared is not proof (see scripts/lib/watch.mjs).
+  const saleByDate = new Map();
+  for (const a of onSale) {
+    if (!saleByDate.has(a.s.date)) saleByDate.set(a.s.date, []);
+    saleByDate.get(a.s.date).push(a.s);
+  }
+  let saleShown = 0;
+  for (const [date, list] of [...saleByDate.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
+    if (saleShown >= MAX_NEW_LINES) break;
+    lines.push(`ON SALE · ${fmtDay(date)}`);
+    for (const s of [...list].sort((a, b) => String(a.start).localeCompare(String(b.start)))) {
+      if (saleShown >= MAX_NEW_LINES) break;
+      const good = s.counts?.goodSeats;
+      lines.push(
+        `  · ${fmtTime(s.start)} · ${shortName(s.theatreName)} · ${s.auditorium}` +
+        (good == null ? "" : ` · ${good} good seat${good === 1 ? "" : "s"}`) +
+        pairNote(s),
+      );
+      saleShown++;
+    }
+  }
+  if (onSale.length > saleShown) {
+    lines.push(`…and ${onSale.length - saleShown} more now on sale`);
   }
 
   // Removals get the same date grouping. "had N good seats" is the count from
@@ -426,9 +504,10 @@ async function main() {
     lines.push(`…and ${jumps.length - MAX_JUMP_LINES} more jumps`);
   }
 
-  const count = news.length + removed.length + jumps.length;
+  const count = news.length + removed.length + jumps.length + onSale.length;
   const parts = [];
   if (news.length) parts.push(`${news.length} new screening${news.length === 1 ? "" : "s"}`);
+  if (onSale.length) parts.push(`${onSale.length} now on sale`);
   if (removed.length) {
     parts.push(`${removed.length} screening${removed.length === 1 ? "" : "s"} removed`);
   }
@@ -460,10 +539,10 @@ async function main() {
     return;
   }
 
-  const total = news.length + removed.length + jumps.length;
-  // A removal has no booking page to deep-link to; only single new/jump pushes
-  // carry the "Book now" action.
-  const single = total === 1 ? (news[0] ?? jumps[0]?.s ?? null) : null;
+  const total = news.length + removed.length + jumps.length + onSale.length;
+  // A removal has no booking page to deep-link to; a single new/jump/on-sale
+  // push carries the "Book now" action.
+  const single = total === 1 ? (news[0] ?? onSale[0]?.s ?? jumps[0]?.s ?? null) : null;
   const actionUrl = single?.bookingUrl || cfg.siteUrl || "";
 
   const headers = {
@@ -490,6 +569,22 @@ async function main() {
     const ack = await res.json().catch(() => ({}));
     await writeJson(STATE_PATH, nextBaseline);
 
+    // Mark the second-stage alerts as delivered. This must happen only after
+    // ntfy confirms, or a failed push would be forgotten. fetch.mjs preserves
+    // the flag on the next poll.
+    if (onSale.length) {
+      try {
+        for (const a of onSale) watchSessions[a.id].notifiedOnSale = true;
+        await writeJson(WATCH_PATH, {
+          ...watch,
+          at: new Date().toISOString(),
+          sessions: watchSessions,
+        });
+      } catch (err) {
+        log(`watch.json write failed (alert already delivered): ${err?.message ?? err}`);
+      }
+    }
+
     // Audit log for the UI ("Last ping …" + per-showing "pinged" chip).
     // Best-effort: a failed audit write must never retract a delivered alert.
     try {
@@ -502,6 +597,7 @@ async function main() {
             ...news.map((s) => String(s.id)),
             ...removed.map((r) => String(r.id)),
             ...jumps.map((j) => String(j.s.id)),
+            ...onSale.map((a) => String(a.id)),
           ]),
         ],
         headline: body.split("\n")[0],

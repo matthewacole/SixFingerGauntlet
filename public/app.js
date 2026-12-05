@@ -25,6 +25,29 @@ const PARTY_SIZES = [1, 2, 3, 4];
 // label still means something.
 const NEW_WINDOW_MS = 12 * 3600 * 1000;
 
+// How long the "checking" countdown and the "on sale" chip stay up. The
+// countdown starts at firstSeen, so it is shared by every visitor rather than
+// restarting on page load.
+const SALE_WINDOW_MS = 15 * 60 * 1000;
+
+// Anchor "now" to the server so a wrong device clock cannot make the countdown
+// jump. `Date` is set from the index response header; generatedAt is a fallback.
+let clockAnchor = null; // { server, local }
+function setClockAnchor(serverMs) {
+  if (Number.isFinite(serverMs)) {
+    clockAnchor = { server: serverMs, local: Date.now() };
+  }
+}
+function serverNow() {
+  return clockAnchor ? clockAnchor.server + (Date.now() - clockAnchor.local) : Date.now();
+}
+function mmss(ms) {
+  const total = Math.max(0, Math.ceil(ms / 1000));
+  const m = Math.floor(total / 60);
+  const s = total % 60;
+  return `${m}:${String(s).padStart(2, "0")}`;
+}
+
 // Fallback if alert-config.json can't be loaded.
 const DEFAULT_ALERT = {
   enabled: true,
@@ -137,6 +160,8 @@ async function boot() {
     const res = await fetch("data/index.json", { cache: "no-store" });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     state.index = await res.json();
+    setClockAnchor(Date.parse(res.headers.get("date") ?? ""));
+    if (!clockAnchor) setClockAnchor(Date.parse(state.index.generatedAt));
     live.etag = res.headers.get("etag");
     live.lastModified = res.headers.get("last-modified");
   } catch (err) {
@@ -189,6 +214,7 @@ async function boot() {
   });
 
   startLivePolling();
+  setInterval(tickCountdowns, 1000);
 }
 
 // ---------------------------------------------------------------------------
@@ -1417,6 +1443,16 @@ function fitsParty(s, party = state.party) {
   return Array.isArray(runs) && runs.some((r) => r >= party);
 }
 
+// A showing that is listed but not yet purchasable has no counts to test, so
+// keep it in the main list instead of burying it in the "sold out" strip: its
+// countdown is the whole point of the two-stage alert.
+function isPending(x) {
+  return x.notOnSale === true;
+}
+function usableForParty(x) {
+  return isPending(x) || fitsParty(x);
+}
+
 // Supply decides the band. These thresholds are the published rule: 30+ is
 // always freely available, and the tail steps down by how few usable seats are
 // left. party is already folded into `seats`, so nothing else can move a band.
@@ -1549,9 +1585,9 @@ function difficultyReasons(s, d = difficultyOf(s), party = state.party) {
   const c = s.counts ?? {};
   const out = [];
   const gonePct = Math.round(Math.max(0, Math.min(1, d.fill ?? 0)) * 100);
-  const leftPct = 100 - gonePct;
+  const openPct = 100 - gonePct;
 
-  // What you can actually book, in plain language.
+  // 1. What you can actually book, in plain language.
   if (d.seats === 0) {
     out.push(party > 1
       ? `No group of ${party} seats is open right now.`
@@ -1564,7 +1600,7 @@ function difficultyReasons(s, d = difficultyOf(s), party = state.party) {
     );
   } else if (d.fillBand && d.fillBand !== d.seatBand) {
     out.push(
-      `${d.seats} seats are open, but only ${leftPct}% of the room is left — that reads ${d.band.toLowerCase()}.`,
+      `${d.seats} seats are open, but only ${openPct}% of the room is left — that reads ${d.band}.`,
     );
   } else {
     out.push(party > 1
@@ -1572,25 +1608,60 @@ function difficultyReasons(s, d = difficultyOf(s), party = state.party) {
       : `${d.seats} seat${d.seats === 1 ? "" : "s"} left.`);
   }
 
-  if (d.seats > 0 && d.run != null && d.run <= 2) {
-    out.push(d.run === 1 ? "Every open seat is a single." : "The biggest group is 2 — pairs only.");
+  // 2. How those seats are grouped — a big block is easier to book.
+  if (d.seats > 0) {
+    const runs = Array.isArray(c.runs) ? c.runs.filter((n) => n > 0) : [];
+    if (d.run != null && d.run <= 2) {
+      out.push(d.run === 1 ? "Every open seat is a single." : "The biggest group is 2 — pairs only.");
+    } else if (runs.length > 1) {
+      out.push(`Open seats sit in ${runs.length} separate blocks; the largest is ${runs[0]}.`);
+    } else if (d.run != null) {
+      out.push(`The largest unbroken block is ${d.run} seats.`);
+    }
   }
 
+  // 3. The room itself, not just the theatre-wide total.
+  if (d.seats > 0 && d.capacity > 0) {
+    out.push(`${d.seats} of ${d.capacity} usable seats in this auditorium are still open.`);
+  }
+
+  // 4. When the time slot nudges the number inside the band.
   if (d.band !== "Sold out" && d.band !== "Freely available") {
     out.push(slotSentence(s, d));
   }
 
+  // 5. Which input set the band: the seat count, the room's fill, or both.
+  const seatIdx = BAND_ORDER.indexOf(d.seatBand);
+  const fillIdx = BAND_ORDER.indexOf(d.fillBand);
+  if (d.band === "Sold out") {
+    if ((c.goodSeats ?? 0) > 0 && party > 1) {
+      out.push(
+        `${c.goodSeats} good seats are open, but none form a group of ${party}, so this reads Sold out for your group.`,
+      );
+    } else {
+      out.push("No usable seats are open, so it is Sold out.");
+    }
+  } else if (seatIdx === fillIdx) {
+    out.push(`Both the seat count and the room's fill point to ${d.band}.`);
+  } else if (fillIdx > seatIdx) {
+    out.push(
+      `The room is only ${openPct}% open, so fill pushes this to ${d.band} ` +
+      `even though the seat count alone reads ${d.seatBand}.`,
+    );
+  } else {
+    out.push(
+      `The seat count puts this at ${d.seatBand}; the room's fill alone would read ${d.fillBand}.`,
+    );
+  }
+
+  // 6. The wider venue's supply that day.
   const v = venueSupply(s);
   if (v) {
     const venueFill = Math.round(Math.max(0, Math.min(1, v.fill)) * 100);
     out.push(`Across this theatre that day, ${venueFill}% of seats are already gone.`);
   }
 
-  if (d.band === "Sold out" && party > 1 && (c.goodSeats ?? 0) > 0) {
-    out.push(
-      `${c.goodSeats} good seats exist here, but none sit together for ${party}. A smaller party would fit.`,
-    );
-  }
+  // 7. Last-resort hint: Cineplex sometimes releases seats.
   if (d.band === "Sold out" || d.band === "Very hard") {
     out.push("Cineplex can release seats — check again before showtime.");
   }
@@ -1725,7 +1796,7 @@ function render() {
   const isPreview = state.date === s.film.preview;
 
   let sessions = s.sessions.filter((x) => x.date === state.date && !sessionHidden(x));
-  if (state.hideEmpty) sessions = sessions.filter((x) => fitsParty(x));
+  if (state.hideEmpty) sessions = sessions.filter((x) => usableForParty(x));
 
   const sorted = [...sessions].sort(sorterFor(state.sort));
 
@@ -1737,9 +1808,10 @@ function render() {
   const totalGood = sorted.reduce((n, x) => n + (fitsParty(x) ? goodSeatsFor(x) : 0), 0);
   const withMap = sorted.filter((x) => x.hasSeatMap).length;
   const anyFits = sorted.some((x) => fitsParty(x));
+  const anyPending = sorted.some((x) => isPending(x));
   const anyRaw = sorted.some((x) => (x.counts?.goodSeats ?? 0) > 0);
-  const anySoldOut = sorted.length > 0 && !anyRaw;
-  const noneFit = sorted.length > 0 && !anyFits;
+  const anySoldOut = sorted.length > 0 && !anyRaw && !anyPending;
+  const noneFit = sorted.length > 0 && !anyFits && !anyPending;
 
   const hiddenCount = s.sessions.filter(
     (x) => x.date === state.date && sessionHidden(x),
@@ -1779,8 +1851,8 @@ function render() {
 
   for (const [, list] of groups) {
     const name = list[0].theatreName;
-    const use = split ? list.filter((x) => fitsParty(x)) : list;
-    const rest = split ? list.filter((x) => !fitsParty(x)) : [];
+    const use = split ? list.filter((x) => usableForParty(x)) : list;
+    const rest = split ? list.filter((x) => !usableForParty(x)) : [];
     const good = use.reduce((n, x) => n + goodSeatsFor(x), 0);
 
     const rows = use.map((x) => rowHtml(x)).join("");
@@ -1926,8 +1998,79 @@ function diffBar(score) {
 function isNewSession(x) {
   const t = Date.parse(x.firstSeen ?? "");
   if (!Number.isFinite(t)) return false;
-  const age = Date.now() - t;
+  const age = serverNow() - t;
   return age >= -60000 && age <= NEW_WINDOW_MS;
+}
+
+// Two-stage new-screening state. `notOnSale` is written by fetch.mjs when
+// Cineplex lists the showing but has not put it on sale yet; `onSaleAt` is when
+// the seat map first became usable. The countdown is derived from firstSeen, so
+// it is the same for every visitor and does not restart on reload.
+function saleBadge(x) {
+  const first = Date.parse(x.firstSeen ?? "");
+  if (!Number.isFinite(first)) return "";
+  const now = serverNow();
+
+  // A started showing cannot be bought, so neither chip is useful any more.
+  const start = Date.parse(x.start ?? "");
+  if (Number.isFinite(start) && start <= now) return "";
+
+  if (x.notOnSale === true) {
+    const until = first + SALE_WINDOW_MS;
+    if (now < until) {
+      return (
+        `<span class="badge-check" data-until="${until}" role="timer" aria-live="off">` +
+        `⏳ <span data-left>checking · ${mmss(until - now)}</span></span>`
+      );
+    }
+    if (now - first <= NEW_WINDOW_MS) {
+      return `<span class="badge-check done" title="Cineplex has not put this showing on sale yet">⏳ not on sale yet</span>`;
+    }
+    return "";
+  }
+
+  // Only show the green chip for a showing that was actually waiting first.
+  // A screening that arrives already purchasable is just NEW, not "now on
+  // sale" — otherwise every fresh listing would flash the green chip.
+  if (x.onSale === true && Number.isFinite(x.onSaleAt)) {
+    const flipped = Number.isFinite(first) && x.onSaleAt - first > 60 * 1000;
+    if (flipped && x.onSaleAt + SALE_WINDOW_MS > now) {
+      return (
+        `<span class="badge-sale" data-until="${x.onSaleAt + SALE_WINDOW_MS}" ` +
+        `data-mode="sale" data-first="${first}" role="timer" aria-live="off">✓ on sale</span>`
+      );
+    }
+  }
+  return "";
+}
+
+// One ticker for every countdown chip on the page. The 30-second live poll
+// replaces the list only when index.json changes, so this keeps the seconds
+// moving in between without re-rendering anything.
+function tickCountdowns() {
+  const now = serverNow();
+  for (const el of $$("[data-until]")) {
+    const until = Number(el.dataset.until);
+    if (!(until > now)) {
+      if (el.dataset.mode === "sale") {
+        // The green chip has done its job; fall back to NEW while the
+        // screening is still recent, otherwise disappear.
+        const first = Number(el.dataset.first);
+        el.outerHTML =
+          Number.isFinite(first) && now - first <= NEW_WINDOW_MS
+            ? '<span class="badge-new">NEW</span>'
+            : "";
+      } else {
+        el.classList.add("done");
+        el.removeAttribute("data-until");
+        const text = el.querySelector("[data-left]");
+        if (text) text.textContent = "not on sale yet";
+      }
+      continue;
+    }
+    const text = el.querySelector("[data-left]");
+    if (text) text.textContent = `checking · ${mmss(until - now)}`;
+  }
 }
 
 function rowHtml(x) {
@@ -1982,7 +2125,7 @@ function rowHtml(x) {
           ${esc(x.auditorium)}
           ${x.isVip ? '<span class="badge-vip">19+</span>' : ""}
           ${x.isPreview ? '<span class="badge-prev">PREVIEW</span>' : ""}
-          ${isNewSession(x) ? '<span class="badge-new">NEW</span>' : ""}
+          ${saleBadge(x) || (isNewSession(x) ? '<span class="badge-new">NEW</span>' : "")}
         </div>
         <div class="fmt">${tags}</div>
         ${diffHtml}
@@ -3033,6 +3176,8 @@ async function pollLive() {
     live.etag = res.headers.get("etag");
     live.lastModified = res.headers.get("last-modified");
     const next = await res.json();
+    setClockAnchor(Date.parse(res.headers.get("date") ?? ""));
+    if (!clockAnchor) setClockAnchor(Date.parse(next.generatedAt));
     if (!next?.sessions || next.generatedAt === state.index.generatedAt) return;
     await applyLiveIndex(next);
   } catch {

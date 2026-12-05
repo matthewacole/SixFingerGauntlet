@@ -17,6 +17,15 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import {
+  makeEntry,
+  observe,
+  onSaleStamp,
+  pruneWatch,
+  shouldRebuild,
+  shouldWatch,
+} from "./lib/watch.mjs";
+
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const PUBLIC_DATA = path.join(ROOT, "public", "data");
 const SEATS_DIR = path.join(PUBLIC_DATA, "seats");
@@ -24,6 +33,7 @@ const HISTORY_FILE = path.join(PUBLIC_DATA, "history.json");
 const SEATSTATE_FILE = path.join(PUBLIC_DATA, "seatstate.json");
 const EVENTS_FILE = path.join(PUBLIC_DATA, "events.json");
 const SEEN_FILE = path.join(PUBLIC_DATA, "seen.json");
+const WATCH_FILE = path.join(ROOT, "watch.json");
 const LAYOUT_CACHE = path.join(ROOT, "cache", "layouts");
 
 // How long a session id is remembered after it was last seen. Cineplex' API
@@ -604,6 +614,13 @@ async function main() {
       }
       goodSeatsBySession.set(String(session.id), good);
 
+      // "On sale" means the ticketing system is serving this showing, not that
+      // seats are left. A 204/404/empty response is listed-but-not-yet-
+      // purchasable; a sold-out showtime is on sale with nothing left.
+      const onSale =
+        Boolean(session.isSoldOut) ||
+        (seatMap.counts.total > 0 && seatMap.counts.open > 0);
+
       indexSessions.push({
         id: session.id,
         theatreId: session.theatreId,
@@ -619,11 +636,19 @@ async function main() {
           session.experienceTypes.some((t) => /VIP/i.test(t)),
         isSoldOut: session.isSoldOut,
         hasSeatMap: true,
+        onSale,
+        notOnSale: false,
         counts: seatMap.counts,
         bookingUrl: bookingUrl(session),
       });
     } else {
       // Degrade gracefully: keep the session, show raw number only.
+      // Distinguish "Cineplex says this is not purchasable yet" (204 / no
+      // layout) from a transient failure. Only the former starts a watch;
+      // a network hiccup must not push a "not on sale yet" alert.
+      const layoutFailed = layoutFailures.has(key);
+      const availabilityServed = session._availability != null;
+      const notOnSale = !availabilityServed && !session._availError && !layoutFailed;
       indexSessions.push({
         id: session.id,
         theatreId: session.theatreId,
@@ -639,10 +664,16 @@ async function main() {
           session.experienceTypes.some((t) => /VIP/i.test(t)),
         isSoldOut: session.isSoldOut,
         hasSeatMap: false,
+        // No usable seat map: the showtime's own sold-out flag, or a 200
+        // availability body we could not render, is the on-sale evidence.
+        onSale: Boolean(session.isSoldOut) || availabilityServed,
+        notOnSale,
         rawSeatsRemaining: session.seatsRemaining,
         counts: null,
         bookingUrl: bookingUrl(session),
-        error: session._availError ?? "layout unavailable",
+        error:
+          session._availError ??
+          (!layout ? "layout unavailable" : "not on sale yet"),
       });
     }
   }
@@ -677,6 +708,41 @@ async function main() {
     s.firstSeen = new Date(first).toISOString();
     seenSessions[id] = [first, runMs];
   }
+
+  // When each showing first became purchasable, for the site's "on sale now"
+  // chip. Legacy snapshots get 0, not "now", so the first deploy after this
+  // code does not badge every existing showing as freshly on sale.
+  for (const s of indexSessions) {
+    const prev = prevById.get(String(s.id));
+    s.onSaleAt = onSaleStamp(s, prev, runMs);
+  }
+
+  // Watch list: new showings that are listed but not yet purchasable. The site
+  // counts down 15 minutes; the record survives until a seat is actually taken
+  // (notify.mjs sends the second alert) or the showing starts. "Seat map went
+  // live" is not enough — three Dec 17 placeholders returned a full map and
+  // were pulled an hour later without ever selling a seat.
+  const watchPrev = await readJsonOrNull(WATCH_FILE);
+  const watchSessions = { ...(watchPrev?.sessions ?? {}) };
+  for (const s of indexSessions) {
+    const id = String(s.id);
+    const existing = watchSessions[id];
+    if (!existing && shouldWatch(s, runMs)) {
+      watchSessions[id] = makeEntry(s, runMs);
+    } else if (!existing && shouldRebuild(s, runMs)) {
+      // watch.json was lost but the showing is recent and still not on sale.
+      // Rebuild the entry from the identity ledger so the second alert can
+      // still fire; its countdown is anchored to the original firstSeen.
+      watchSessions[id] = makeEntry(s, Date.parse(s.firstSeen));
+    } else if (existing) {
+      watchSessions[id] = observe(existing, s, runMs).entry;
+    }
+  }
+  const watch = {
+    v: 1,
+    at: generatedAt,
+    sessions: pruneWatch(watchSessions, runMs),
+  };
 
   // Keep recently vanished ids for a week so a screening that flickers out of
   // the API and returns is not treated as new twice.
@@ -726,6 +792,10 @@ async function main() {
   await writeFile(path.join(PUBLIC_DATA, "index.json"), JSON.stringify(index, null, 2));
   await writeFile(SEEN_FILE, `${JSON.stringify({ v: 1, at: generatedAt, sessions: seenSessions })}\n`);
 
+  // Written after index.json so a crash cannot leave the site pointing at a
+  // session the watch file has already forgotten.
+  await writeFile(WATCH_FILE, `${JSON.stringify(watch, null, 2)}\n`);
+
   // History is best-effort: a failure here must never fail the data job.
   let historyStats = null;
   try {
@@ -749,6 +819,7 @@ async function main() {
   console.log(`  auditoria:       ${index.stats.auditoria}`);
   console.log(`  failed:          ${failedRequests} showtimes, ${availFailed} availability`);
   if (carried.length) console.log(`  carried forward: ${carried.length} sessions`);
+  console.log(`  watch:           ${Object.keys(watch.sessions).length} pending`);
 
   const totalGood = index.sessions.reduce((n, s) => n + (s.counts?.goodSeats ?? 0), 0);
   console.log(`  good seats now:  ${totalGood}`);

@@ -40,12 +40,19 @@ import { fileURLToPath } from "node:url";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const CADENCE_FILE = path.join(ROOT, "cadence.json");
 const INDEX_FILE = path.join(ROOT, "public", "data", "index.json");
+const WATCH_FILE = path.join(ROOT, "watch.json");
 
 const SLEEPS = [180, 480, 780];
 const OPENING_SLEEPS = [60, 180, 480];
 const OPENING_FIRST = "2026-12-16";
 const OPENING_LAST = "2026-12-21";
 const QUIET_SLEEP = 780;
+
+// While a new showing is waiting for its on-sale, poll at the opening-week
+// speed even outside opening week. The chain still costs ~2 minutes per cycle,
+// so this buys ~5 checks in the 15-minute window rather than a true 1-minute
+// poll. Never boost during quiet hours or while the API is failing.
+const BOOST_SLEEP = 60;
 
 async function readJson(file) {
   try {
@@ -75,7 +82,7 @@ let level = Number.isInteger(prev?.level) ? prev.level : 0;
 
 const index = await readJson(INDEX_FILE);
 const failures = countFailures(index);
-
+const watch = await readJson(WATCH_FILE);
 // A crashed fetch never rewrites index.json, so its generatedAt is older than
 // the previous cadence decision. Treat that as a failure too — otherwise a
 // repeatedly crashing job would happily accelerate the chain.
@@ -105,13 +112,29 @@ const hour = Number(
   }).format(now),
 );
 const quiet = hour >= 2 && hour < 6;
-const sleep = quiet ? QUIET_SLEEP : ladder[level];
+
+// A waiting watch entry means a new showing is listed but not purchasable yet.
+// Poll harder for its 15-minute window, but only on a healthy chain: a boost
+// while the API is already failing just burns through the backoff.
+const nowMs = now.getTime();
+const watching = Object.values(watch?.sessions ?? {}).some(
+  (e) =>
+    e &&
+    Number(e.until) > nowMs &&
+    !e.firstSaleAt &&
+    (e.status === "waiting" || e.status === "live"),
+);
+const boost = watching && !quiet && level === 0;
+
+const sleep = quiet ? QUIET_SLEEP : boost ? BOOST_SLEEP : ladder[level];
 
 const record = {
   level,
   sleep,
   quiet,
   opening,
+  boost,
+  watching,
   failures,
   failed,
   at: now.toISOString(),
@@ -128,7 +151,8 @@ if (process.env.GITHUB_OUTPUT) {
 console.log(
   `cadence: level ${level} · ${failures} failed request${failures === 1 ? "" : "s"}` +
     `${failed ? "" : " · healthy"}${opening ? " · opening week" : ""}` +
-    `${quiet ? " · quiet hours" : ""} → sleep ${sleep}s` +
+    `${boost ? " · new-screening boost" : ""}${quiet ? " · quiet hours" : ""}` +
+    ` → sleep ${sleep}s` +
     ` (~${Math.round((sleep + 120) / 60)}-minute cycle)`,
 );
 console.log(`sleep=${sleep}`);

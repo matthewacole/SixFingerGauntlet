@@ -403,6 +403,36 @@ main {
   vertical-align: 1px;
 }
 
+/* Two-stage new screening: waiting for the seat map, then on sale. */
+.badge-check,
+.badge-sale {
+  display: inline-block;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: .02em;
+  padding: 2px 6px;
+  border-radius: 5px;
+  margin-left: 6px;
+  vertical-align: 1px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.badge-check {
+  background: rgba(124, 140, 133, .14);
+  color: var(--muted);
+  border: 1px solid rgba(124, 140, 133, .38);
+}
+.badge-check.done {
+  background: rgba(124, 140, 133, .1);
+  color: #7f9188;
+  border-color: rgba(124, 140, 133, .28);
+}
+.badge-sale {
+  background: rgba(67, 224, 139, .16);
+  color: var(--good);
+  border: 1px solid rgba(67, 224, 139, .45);
+}
+
 .counts { text-align: right; font-variant-numeric: tabular-nums; }
 .counts .good { font-size: 17px; font-weight: 700; color: var(--good); }
 .counts .good.zero { color: #5d6d66; }
