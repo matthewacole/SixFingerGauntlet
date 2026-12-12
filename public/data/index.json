@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-12T08:53:18.360Z",
+  "generatedAt": "2026-12-12T09:07:28.715Z",
   "film": {
     "id": 34362,
     "slug": "avengers-doomsday",
@@ -1411,12 +1411,14 @@
       "notOnSale": false,
       "counts": {
         "total": 36,
-        "open": 2,
+        "open": 3,
         "filtered": 4,
         "openFiltered": 2,
         "broken": 1,
-        "runs": [],
-        "goodSeats": 0
+        "runs": [
+          1
+        ],
+        "goodSeats": 1
       },
       "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=413067&VistaHOCategoryCode=0000000001&LocationId=7199&IsSeriesShowtime=False&utm_medium=showtimesapi",
       "firstSeen": "2026-12-05T04:34:06.689Z",
@@ -7467,7 +7469,7 @@
       "notOnSale": false,
       "counts": {
         "total": 378,
-        "open": 197,
+        "open": 198,
         "filtered": 135,
         "openFiltered": 135,
         "broken": 5,
@@ -7485,7 +7487,7 @@
           3,
           3
         ],
-        "goodSeats": 62
+        "goodSeats": 63
       },
       "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=548577&VistaHOCategoryCode=0000000004&LocationId=7408&IsSeriesShowtime=False&utm_medium=showtimesapi",
       "firstSeen": "2026-12-04T22:38:44.817Z",
@@ -11835,7 +11837,7 @@
       "notOnSale": false,
       "counts": {
         "total": 350,
-        "open": 248,
+        "open": 246,
         "filtered": 102,
         "openFiltered": 102,
         "broken": 1,
@@ -11853,7 +11855,7 @@
           5,
           4
         ],
-        "goodSeats": 146
+        "goodSeats": 144
       },
       "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=548581&VistaHOCategoryCode=0000000001&LocationId=7408&IsSeriesShowtime=False&utm_medium=showtimesapi",
       "firstSeen": "2026-12-04T22:38:44.817Z",
@@ -15648,9 +15650,9 @@
       "notOnSale": false,
       "counts": {
         "total": 232,
-        "open": 60,
+        "open": 59,
         "filtered": 60,
-        "openFiltered": 60,
+        "openFiltered": 59,
         "broken": 0,
         "runs": [],
         "goodSeats": 0
