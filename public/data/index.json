@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-14T08:13:51.034Z",
+  "generatedAt": "2026-12-14T08:28:01.397Z",
   "film": {
     "id": 34362,
     "slug": "avengers-doomsday",
@@ -133,7 +133,7 @@
       "notOnSale": false,
       "counts": {
         "total": 413,
-        "open": 333,
+        "open": 332,
         "filtered": 252,
         "openFiltered": 252,
         "broken": 1,
@@ -145,13 +145,13 @@
           8,
           5,
           5,
-          5,
+          4,
           3,
           2,
           2,
           2
         ],
-        "goodSeats": 81
+        "goodSeats": 80
       },
       "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=379655&VistaHOCategoryCode=0000000004&LocationId=7404&IsSeriesShowtime=False&utm_medium=showtimesapi",
       "firstSeen": "2026-12-09T02:31:56.005Z",
@@ -1547,7 +1547,7 @@
       "notOnSale": false,
       "counts": {
         "total": 350,
-        "open": 219,
+        "open": 218,
         "filtered": 102,
         "openFiltered": 102,
         "broken": 1,
@@ -1562,10 +1562,10 @@
           6,
           6,
           6,
-          6,
+          5,
           5
         ],
-        "goodSeats": 117
+        "goodSeats": 116
       },
       "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=548686&VistaHOCategoryCode=0000000001&LocationId=7408&IsSeriesShowtime=False&utm_medium=showtimesapi",
       "firstSeen": "2026-12-04T22:34:15.178Z",
@@ -5059,15 +5059,16 @@
       "notOnSale": false,
       "counts": {
         "total": 378,
-        "open": 124,
+        "open": 125,
         "filtered": 135,
         "openFiltered": 122,
         "broken": 5,
         "runs": [
           1,
+          1,
           1
         ],
-        "goodSeats": 2
+        "goodSeats": 3
       },
       "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=548688&VistaHOCategoryCode=0000000004&LocationId=7408&IsSeriesShowtime=False&utm_medium=showtimesapi",
       "firstSeen": "2026-12-04T22:34:15.178Z",
@@ -5120,16 +5121,16 @@
       ],
       "order": 6,
       "isVip": true,
-      "isSoldOut": true,
+      "isSoldOut": false,
       "hasSeatMap": true,
       "onSale": true,
       "notOnSale": false,
       "counts": {
         "total": 77,
-        "open": 0,
+        "open": 2,
         "filtered": 12,
-        "openFiltered": 0,
-        "broken": 0,
+        "openFiltered": 2,
+        "broken": 3,
         "runs": [],
         "goodSeats": 0
       },
