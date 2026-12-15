@@ -1,4 +1,6 @@
-# Refresh seat data + send alerts + redeploy every ~5 minutes (daytime), Nov 30 – Dec 31 2026.
+# Refresh Doomsday seats (Nov 30 - Dec 31) and watch for Artificial tickets
+# (Dec 24, 2026 - Jan 14, 2027), then redeploy every ~5 minutes while either
+# watcher is active.
 #
 # ---------------------------------------------------------------------------
 # WHY THIS IS SELF-CHAINING
@@ -20,6 +22,11 @@
 # down. During opening week (Dec 16–21 ET) the healthy hop tightens to 60 s
 # (~3-minute cycle), with 180/480 as its degraded steps. 02:00–06:00
 # America/New_York always runs at 780 s so the night is quiet.
+#
+# After Doomsday closes, the same chain keeps the Artificial watcher alive:
+# idle sweeps at 780 s (~15-minute cycle), and 60 s whenever a screening is
+# listed but not yet bookable, so the moment tickets open is caught quickly.
+#
 # GitHub Pages' "10 builds per hour" soft limit does not apply to
 # custom Actions workflows, which is what this deploy uses.
 #
@@ -28,12 +35,12 @@
 # ---------------------------------------------------------------------------
 # A recovery run must never start a second chain, or two chains would both
 # keep dispatching and the queue would grow forever. Every scheduled run
-# therefore starts with a freshness check: if index.json was generated in the
-# last 25 minutes, a chained run is clearly alive, so the recovery run exits
-# without refreshing and without chaining. Only when the data really has gone
-# stale does the recovery run take over and restart the chain. (25 minutes
-# leaves headroom over the slowest legitimate cycle, the ~15-minute quiet-hour
-# hop, because a false "stale" verdict is far worse than an hour's delay.)
+# therefore starts with a freshness check: if the active watcher's data was
+# generated in the last 25 minutes, a chained run is clearly alive, so the
+# recovery run exits without refreshing and without chaining. Only when the
+# data really has gone stale does the recovery run take over and restart the
+# chain. (25 minutes leaves headroom over the slowest legitimate cycle,
+# because a false "stale" verdict is far worse than an hour's delay.)
 #
 # The `chain` job always dispatches (no "is something queued?" check): a
 # recovery run that finds itself behind a sleeping chain job is a no-op, and
@@ -42,9 +49,9 @@
 # Pushes made with GITHUB_TOKEN never trigger other workflows, which is why
 # the Pages deploy lives inside this workflow rather than relying on deploy.yml.
 #
-# Requires repo secret NTFY_TOPIC (ntfy.sh topic name) for alerts.
-# Alerts are best-effort: notify.mjs always exits 0 and only commits state.json
-# after ntfy confirms delivery, so a failed send retries on the next run.
+# Requires repo secret NTFY_TOPIC (ntfy.sh topic name) for both alert scripts.
+# Alerts are best-effort: notify scripts always exit 0 and only commit their
+# delivery state after ntfy confirms, so a failed send retries on the next run.
 
 name: Refresh seat data
 
@@ -83,10 +90,24 @@ jobs:
         run: |
           age=$(node -e '
             const fs = require("fs");
-            const j = JSON.parse(fs.readFileSync("public/data/index.json", "utf8"));
-            console.log(Math.round((Date.now() - Date.parse(j.generatedAt)) / 1000));
+            const now = Date.now();
+            const et = new Intl.DateTimeFormat("en-CA", {
+              timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit"
+            }).format(new Date());
+            const ages = [];
+            if (et >= "2026-11-30" && et <= "2026-12-31") {
+              const j = JSON.parse(fs.readFileSync("public/data/index.json", "utf8"));
+              ages.push(Date.parse(j.generatedAt));
+            }
+            if (et >= "2026-12-01" && et <= "2027-01-14") {
+              try {
+                const a = JSON.parse(fs.readFileSync("public/data/artificial.json", "utf8"));
+                ages.push(Date.parse(a.generatedAt));
+              } catch { ages.push(Infinity); }
+            }
+            console.log(ages.length ? Math.round((now - Math.max(...ages)) / 1000) : 999999);
           ')
-          echo "Data is ${age}s old."
+          echo "Active data is ${age}s old."
           if [ "$age" -lt 1500 ]; then
             echo "healthy=true" >> "$GITHUB_OUTPUT"
             echo "Chain is alive — recovery run exiting without doing anything."
@@ -95,39 +116,64 @@ jobs:
             echo "Data is stale — recovery run will restart the chain."
           fi
 
-      - name: Check date window (Nov 30 – Dec 31 2026)
+      - name: Check date windows
         id: window
         if: github.event_name != 'schedule' || steps.health.outputs.healthy != 'true'
         run: |
           now=$(date -u +%Y%m%d)
-          if [ "$now" -ge 20261130 ] && [ "$now" -le 20261231 ]; then
+          doomsday=false
+          artificial=false
+          if [ "$now" -ge 20261130 ] && [ "$now" -le 20261231 ]; then doomsday=true; fi
+          if [ "$now" -ge 20261201 ] && [ "$now" -le 20270114 ]; then artificial=true; fi
+          echo "doomsday=$doomsday" >> "$GITHUB_OUTPUT"
+          echo "artificial=$artificial" >> "$GITHUB_OUTPUT"
+          if [ "$doomsday" = true ] || [ "$artificial" = true ]; then
             echo "run=true" >> "$GITHUB_OUTPUT"
-            echo "Inside the Nov 30 - Dec 31 window."
+            echo "Active: Doomsday=$doomsday Artificial=$artificial"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"
-            echo "Outside the Nov 30 - Dec 31 window — skipping."
+            echo "Outside both watch windows — skipping."
           fi
 
-      - name: Fetch seat data
+      - name: Fetch Doomsday seat data
         id: fetch
-        if: steps.window.outputs.run == 'true'
+        if: steps.window.outputs.run == 'true' && steps.window.outputs.doomsday == 'true'
         run: node scripts/fetch.mjs
 
+      # The watcher itself decides whether a sweep is due: every ~15 minutes
+      # when idle, every run while a screening is listed but not bookable.
+      - name: Poll Artificial screenings
+        id: artificial
+        if: steps.window.outputs.run == 'true' && steps.window.outputs.artificial == 'true'
+        run: node scripts/artificial.mjs
+
       # How long the chain below sleeps: 5 / 10 / 15 minutes depending on
-      # fetch health, forced to 15 during quiet hours. Runs even when the
-      # fetch crashed so the chain can still fall back to a slow cadence.
+      # fetch health, forced to 15 during quiet hours. After Dec 31 the
+      # Artificial watcher owns the hop: 15 idle, 1 minute while waiting.
+      # Runs even when a fetch crashed so the chain can still fall back.
       - name: Plan next poll
         id: cadence
         if: steps.window.outputs.run == 'true' && (success() || failure())
+        env:
+          DOOMSDAY_ACTIVE: ${{ steps.window.outputs.doomsday }}
+          ARTIFICIAL_ACTIVE: ${{ steps.window.outputs.artificial }}
         run: node scripts/cadence.mjs "${{ steps.fetch.outcome }}"
 
       # Runs even if fetching failed: notify.mjs detects stale data and
       # resets the baseline instead of firing a phantom "seats jumped" alert.
-      - name: Send alerts
-        if: steps.window.outputs.run == 'true' && (success() || failure())
+      - name: Send Doomsday alerts
+        if: steps.window.outputs.doomsday == 'true' && (success() || failure())
         env:
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
         run: node scripts/notify.mjs
+
+      # One batched push only when an Artificial session first becomes
+      # bookable. Same ntfy topic as Doomsday; listing alone is silent.
+      - name: Send Artificial bookable alerts
+        if: steps.window.outputs.artificial == 'true' && (success() || failure())
+        env:
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+        run: node scripts/notify-artificial.mjs
 
       - name: Commit only on change
         if: steps.window.outputs.run == 'true' && (success() || failure())

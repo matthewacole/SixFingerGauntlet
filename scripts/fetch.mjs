@@ -17,6 +17,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { THEATRES } from "./lib/theatres.mjs";
 import {
   makeEntry,
   observe,
@@ -70,11 +71,6 @@ const HEADERS = {
   "Ocp-Apim-Subscription-Key": API_KEY,
   Accept: "application/json",
 };
-
-// Exactly 13 theatres: Toronto + Vaughan only.
-const THEATRES = [
-  7260, 7130, 7402, 7400, 7406, 7298, 7199, 7408, 7115, 7253, 7404, 7139, 7240,
-];
 
 // Opening week. Dec 17 = preview, Dec 18 = opening day.
 const DATES = ["2026-12-17", "2026-12-18", "2026-12-19", "2026-12-20", "2026-12-21"];

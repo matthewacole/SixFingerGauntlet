@@ -37,9 +37,12 @@ import { appendFile, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { hasWaiting } from "./lib/artificial.mjs";
+
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const CADENCE_FILE = path.join(ROOT, "cadence.json");
 const INDEX_FILE = path.join(ROOT, "public", "data", "index.json");
+const ARTIFICIAL_FILE = path.join(ROOT, "public", "data", "artificial.json");
 const WATCH_FILE = path.join(ROOT, "watch.json");
 
 const SLEEPS = [180, 480, 780];
@@ -72,7 +75,12 @@ function countFailures(index) {
   );
 }
 
-const fetchOutcome = process.argv[2] ?? "success";
+// The workflow marks which watchers are active. After Dec 31 only the
+// Artificial tracker keeps the chain alive, so a skipped Doomsday fetch must
+// not look like a failed one.
+const doomsdayActive = process.env.DOOMSDAY_ACTIVE === "true";
+const artificialActive = process.env.ARTIFICIAL_ACTIVE === "true";
+const fetchOutcome = doomsdayActive ? process.argv[2] ?? "success" : "success";
 // CADENCE_NOW exists so the quiet-hours branch can be tested without waiting
 // for 2 a.m.; production runs never set it.
 const now = process.env.CADENCE_NOW ? new Date(process.env.CADENCE_NOW) : new Date();
@@ -80,16 +88,25 @@ const now = process.env.CADENCE_NOW ? new Date(process.env.CADENCE_NOW) : new Da
 const prev = await readJson(CADENCE_FILE);
 let level = Number.isInteger(prev?.level) ? prev.level : 0;
 
-const index = await readJson(INDEX_FILE);
-const failures = countFailures(index);
+const index = doomsdayActive ? await readJson(INDEX_FILE) : null;
+const failures = doomsdayActive ? countFailures(index) : 0;
+const artificial = artificialActive ? await readJson(ARTIFICIAL_FILE) : null;
 const watch = await readJson(WATCH_FILE);
 // A crashed fetch never rewrites index.json, so its generatedAt is older than
 // the previous cadence decision. Treat that as a failure too — otherwise a
 // repeatedly crashing job would happily accelerate the chain.
 const indexFresh =
-  Boolean(index?.generatedAt) && Date.parse(index.generatedAt) >= Date.parse(prev?.at ?? 0);
+  !doomsdayActive ||
+  (Boolean(index?.generatedAt) && Date.parse(index.generatedAt) >= Date.parse(prev?.at ?? 0));
 
-const failed = fetchOutcome !== "success" || !indexFresh || failures > 0;
+const failed = doomsdayActive && (fetchOutcome !== "success" || !indexFresh || failures > 0);
+
+// An Artificial screening that is listed but not yet bookable is the one
+// moment worth polling hard: tickets can open without any advance warning.
+// Cumulative failure counts are useless here, so use only the last sweep.
+const artificialWaiting = artificialActive && hasWaiting(artificial);
+const artificialHealthy = (Number(artificial?.stats?.lastSweepFailures) || 0) === 0;
+const artificialHot = artificialWaiting && artificialHealthy;
 
 // Calendar date in the same zone the quiet-hours check uses. en-CA formats as
 // YYYY-MM-DD, which compares correctly as a string.
@@ -126,7 +143,16 @@ const watching = Object.values(watch?.sessions ?? {}).some(
 );
 const boost = watching && !quiet && level === 0;
 
-const sleep = quiet ? QUIET_SLEEP : boost ? BOOST_SLEEP : ladder[level];
+// Doomsday still owns the short healthy hop while it is active. Once it has
+// finished, idle Artificial sweeps use the slow 15-minute hop; a waiting
+// screening borrows the 60-second hop regardless of which film is active.
+const sleep = quiet
+  ? QUIET_SLEEP
+  : artificialHot
+    ? BOOST_SLEEP
+    : doomsdayActive
+      ? ladder[level]
+      : 780;
 
 const record = {
   level,
@@ -135,6 +161,8 @@ const record = {
   opening,
   boost,
   watching,
+  artificialWaiting,
+  artificialHot,
   failures,
   failed,
   at: now.toISOString(),

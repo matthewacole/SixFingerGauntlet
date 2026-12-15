@@ -1868,3 +1868,132 @@ body::before {
 
 .best-lead { margin-right: 1px; }
 .best strong { margin-left: 2px; }
+
+/* ---------- film tabs (Doomsday / Artificial) ---------- */
+
+.film-tabs {
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 0 20px 10px;
+  display: flex;
+  gap: 8px;
+}
+
+.film-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 13px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 650;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.film-tab:hover { border-color: #33503f; color: var(--text); }
+.film-tab[aria-current="page"] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+
+/* ---------- Artificial watch page ---------- */
+
+.art-summary,
+.art-section {
+  max-width: 1180px;
+  margin: 18px auto;
+  padding: 16px 20px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.art-summary h2,
+.art-section h2 {
+  margin: 0 0 6px;
+  font-size: 18px;
+  letter-spacing: -0.01em;
+}
+.art-summary p,
+.art-section p { margin: 0 0 10px; color: var(--muted); font-size: 13px; }
+.art-hint { color: var(--muted); font-size: 12px; font-weight: 500; }
+
+.art-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  margin-top: 12px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.art-stats strong { color: var(--text); font-size: 15px; margin-right: 3px; }
+
+.art-venues {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+.art-venue {
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 12px;
+}
+.art-venue-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  align-items: baseline;
+  margin-bottom: 8px;
+}
+.art-venue-head strong { font-size: 13px; }
+.art-venue-state { color: var(--muted); font-size: 11.5px; text-align: right; }
+
+.art-empty { color: var(--muted); font-size: 12.5px; padding: 4px 0; }
+.art-session { border-top: 1px solid var(--line); padding: 8px 0 2px; }
+.art-session:first-of-type { border-top: 0; }
+.art-session-top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.art-session-top strong { font-size: 14px; }
+.art-type { color: var(--muted); font-size: 12px; }
+.art-meta { color: var(--muted); font-size: 11.5px; margin-top: 3px; }
+
+.art-pill {
+  display: inline-block;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 750;
+  letter-spacing: .06em;
+}
+.art-pill.on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.art-pill.new { border-color: var(--gold); color: var(--gold); }
+.art-book { color: var(--accent); font-size: 12px; font-weight: 650; text-decoration: none; }
+.art-book:hover { text-decoration: underline; }
+
+.art-activity { list-style: none; margin: 12px 0 0; padding: 0; }
+.art-activity li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 0;
+  border-top: 1px solid var(--line);
+  font-size: 12.5px;
+}
+.art-activity li:first-child { border-top: 0; }
+.art-activity time { margin-left: auto; color: var(--muted); font-size: 11.5px; }
+.art-notify-card a { color: var(--accent); }
+.art-last-ping { display: flex; flex-wrap: wrap; gap: 8px 14px; }
+
+@media (max-width: 620px) {
+  .film-tabs { padding: 0 14px 9px; }
+  .art-summary, .art-section { margin: 12px 10px; padding: 14px; }
+  .art-venues { grid-template-columns: 1fr; }
+  .art-activity time { margin-left: 0; width: 100%; }
+}
