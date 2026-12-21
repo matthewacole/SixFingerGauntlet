@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Artificial watch — Six Finger Gauntlet</title>
 <meta name="description" content="Watch for Artificial showtimes and the moment tickets become bookable across 13 Cineplex theatres in Toronto and Vaughan.">
-<meta name="theme-color" content="#06080A">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2306080A'/%3E%3Ccircle cx='16' cy='16' r='9' fill='none' stroke='%2343E08B' stroke-width='2'/%3E%3Ctext x='16' y='21' font-family='sans-serif' font-size='12' font-weight='700' fill='%23C9A227' text-anchor='middle' aria-hidden='true'%3EA%3C/text%3E%3C/svg%3E">
+<meta name="theme-color" content="#000000">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23000000'/%3E%3Ccircle cx='16' cy='16' r='9' fill='none' stroke='%2339FF88' stroke-width='2'/%3E%3Ctext x='16' y='21' font-family='sans-serif' font-size='12' font-weight='700' fill='%2339FF88' text-anchor='middle' aria-hidden='true'%3EA%3C/text%3E%3C/svg%3E">
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -23,9 +23,10 @@
     </div>
   </div>
 
-  <nav class="film-tabs" aria-label="Choose a watch">
-    <a class="film-tab" href="index.html">Doomsday</a>
+  <nav class="film-tabs" aria-label="Choose a page">
+    <a class="film-tab" href="index.html">Upcoming</a>
     <a class="film-tab" href="artificial.html" aria-current="page">Artificial watch</a>
+    <a class="film-tab" href="history.html">Doomsday archive</a>
   </nav>
 
   <nav class="datestrip" id="artDates" aria-label="Choose an Artificial date"></nav>
@@ -40,12 +41,13 @@
 <footer class="foot">
   <p>
     <strong>What this watches:</strong> Cineplex’s showtime feed for Artificial from Dec 24 through
-    Jan 14, across the same 13 theatres as the Doomsday tab. A screening first appears as
+    Jan 14, across the same 13 theatres as the main page. A screening first appears as
     <em>listed</em>; it becomes <em>bookable</em> when Cineplex’s ticketing endpoint starts serving
     that showtime. Notifications go out only on that second event.
   </p>
   <p>
-    Notifications reuse the ntfy topic from the Doomsday tab’s <a href="index.html#notify">Notifications panel</a>.
+    Notifications reuse the ntfy topic configured for the retired Doomsday watch; the setup panel
+    was archived with that page. No topic or secret has changed.
   </p>
 </footer>
 

@@ -3,7 +3,7 @@
 # One-time setup after creating the repo:
 #   Settings -> Pages -> Source: "GitHub Actions"
 #
-# Runs on every human push to main. (Data commits made by the refresh workflow
+# Runs on every human push to main. (Data commits made by the update workflow
 # carry the bot's GITHUB_TOKEN, which GitHub deliberately prevents from
 # triggering other workflows, so that workflow deploys Pages itself.)
 

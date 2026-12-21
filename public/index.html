@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Six Finger Gauntlet — Doomsday seat watch (Toronto &amp; Vaughan)</title>
-<meta name="description" content="Opening-week seat availability for Avengers: Doomsday across 13 Cineplex theatres in Toronto and Vaughan.">
-<meta name="theme-color" content="#06080A">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2306080A'/%3E%3Ccircle cx='16' cy='16' r='9' fill='none' stroke='%2343E08B' stroke-width='2'/%3E%3Ctext x='16' y='21' font-family='sans-serif' font-size='12' font-weight='700' fill='%23C9A227' text-anchor='middle'%3E6%3C/text%3E%3C/svg%3E">
+<title>Six Finger Gauntlet — Upcoming Cineplex films &amp; events</title>
+<meta name="description" content="Upcoming Cineplex films and events for the same 13 Toronto and Vaughan theatres. Catalogue listings stay ticket-free until Cineplex makes screenings purchasable.">
+<meta name="theme-color" content="#000000">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23000000'/%3E%3Ccircle cx='16' cy='16' r='9' fill='none' stroke='%2339FF88' stroke-width='2'/%3E%3Ctext x='16' y='21' font-family='sans-serif' font-size='12' font-weight='700' fill='%2339FF88' text-anchor='middle' aria-hidden='true'%3EU%3C/text%3E%3C/svg%3E">
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -14,311 +14,42 @@
 <header class="top">
   <div class="appbar">
     <div class="brand">
-      <p class="strap">DOOMSDAY · 12.18.26</p>
+      <p class="strap">CINEPLEX · TORONTO &amp; VAUGHAN</p>
       <h1>Six Finger Gauntlet</h1>
-      <p class="sub">Avengers: Doomsday · Toronto &amp; Vaughan · Dec 17–21</p>
+      <p class="sub">Upcoming films &amp; events · catalogue until tickets are purchasable</p>
     </div>
     <div class="appbar-right">
-      <span class="stamp" id="stamp">loading…</span>
-      <button class="filter-btn" id="filterBtn" type="button" aria-expanded="false" aria-controls="filterSheet">
-        Filters <span class="filter-count" id="filterCount" hidden>0</span>
-      </button>
+      <span class="stamp" id="upStamp">loading…</span>
     </div>
   </div>
 
-  <nav class="film-tabs" aria-label="Choose a watch">
-    <a class="film-tab" href="index.html" aria-current="page">Doomsday</a>
+  <nav class="film-tabs" aria-label="Choose a page">
+    <a class="film-tab" href="index.html" aria-current="page">Upcoming</a>
     <a class="film-tab" href="artificial.html">Artificial watch</a>
+    <a class="film-tab" href="history.html">Doomsday archive</a>
   </nav>
-
-  <nav class="datestrip" id="datestrip" aria-label="Choose a date"></nav>
-
-  <div class="sheet-scrim" id="sheetScrim" hidden></div>
-
-  <div class="controls" id="filterSheet">
-    <div class="sheet-head">
-      <span class="sheet-grip" aria-hidden="true"></span>
-      <h2>Filters</h2>
-      <button class="sheet-done" id="sheetDone" type="button">Done</button>
-    </div>
-
-    <div class="ctrl" id="partyCtrl">
-      <span class="ctrl-label">Party</span>
-      <div class="chips" id="partyChips" role="group" aria-label="How many seats you need together"></div>
-    </div>
-
-    <div class="ctrl">
-      <span class="ctrl-label">Sort</span>
-      <div class="chips" id="sortChips" role="group" aria-label="Sort results"></div>
-    </div>
-
-    <div class="ctrl">
-      <span class="ctrl-label">Hide</span>
-      <div class="chips" id="hideChips" role="group" aria-label="Hide formats"></div>
-      <button class="chip-reset" id="clearHidden" hidden>clear</button>
-    </div>
-
-    <label class="toggle">
-      <input type="checkbox" id="hideEmpty">
-      <span id="hideEmptyLabel">Hide showings with no usable seats</span>
-    </label>
-  </div>
 </header>
 
-<div class="banner" id="banner" hidden></div>
+<div class="banner" id="upBanner" hidden></div>
 
-<div class="best" id="best" hidden></div>
-
-<section class="ledger" id="ledger" hidden>
-  <button class="ledger-head" id="ledgerToggle" type="button" aria-expanded="false" aria-controls="ledgerBody">
-    <span class="ledger-title">🔔 &nbsp;Newly available</span>
-    <span class="ledger-badge" id="ledgerBadge" hidden>0</span>
-    <span class="ledger-state" id="ledgerState">loading…</span>
-    <span class="ledger-caret" aria-hidden="true">▾</span>
-  </button>
-
-  <div class="ledger-body" id="ledgerBody" hidden>
-    <div class="ledger-bar">
-      <div class="ctrl">
-        <span class="ctrl-label">Show</span>
-        <div class="chips" id="ledgerFilter" role="group" aria-label="Filter seat events"></div>
-      </div>
-      <div class="ctrl">
-        <span class="ctrl-label">Day</span>
-        <div class="chips" id="ledgerDay" role="group" aria-label="Filter by day"></div>
-      </div>
-      <div class="ctrl">
-        <span class="ctrl-label">Theatre</span>
-        <div class="chips" id="ledgerTheatre" role="group" aria-label="Filter by theatre"></div>
-      </div>
-      <div class="ctrl">
-        <span class="ctrl-label">Type</span>
-        <div class="chips" id="ledgerType" role="group" aria-label="Filter by screening type"></div>
-      </div>
-      <div class="ctrl">
-        <span class="ctrl-label">Sort</span>
-        <div class="chips" id="ledgerSort" role="group" aria-label="Sort seat events"></div>
-      </div>
-      <span class="ledger-note" id="ledgerNote"></span>
-    </div>
-
-    <div class="ledger-list" id="ledgerList"></div>
-
-    <div class="ledger-ping" id="ledgerPing" hidden></div>
-
-    <p class="chart-note">
-      Every seat here was available but empty at one refresh and gone at a later one — a real
-      ticket, or a seat released and re-held. Detection is one refresh apart, so a seat that
-      appeared and sold between two polls is invisible. Rows list the newest seats first; switch
-      Sort to Theatre to group by venue. Tap any row to open the seat map; the map shows that
-      showing’s history.
-    </p>
-  </div>
-</section>
-
-<main id="main">
-  <div class="loading">Loading seat data…</div>
+<main id="upMain">
+  <div class="loading">Loading Cineplex catalogue…</div>
 </main>
-
-<section class="notify" id="notify">
-  <button class="notify-head" id="notifyToggle" type="button" aria-expanded="false" aria-controls="notifyBody">
-    <span class="notify-title">🔔 &nbsp;Notifications</span>
-    <span class="notify-state" id="notifyState">not configured</span>
-    <span class="notify-caret" aria-hidden="true">▾</span>
-  </button>
-
-  <div class="notify-body" id="notifyBody" hidden>
-    <div class="notify-steps" role="tablist" aria-label="Notification setup steps">
-      <button class="nstep-btn" id="stepConnectBtn" type="button" role="tab" aria-selected="true" aria-controls="stepConnect" data-step="connect">1 · Connect</button>
-      <button class="nstep-btn" id="stepRulesBtn" type="button" role="tab" aria-selected="false" aria-controls="stepRules" data-step="rules">2 · Rules</button>
-      <button class="nstep-btn" id="stepPublishBtn" type="button" role="tab" aria-selected="false" aria-controls="stepPublish" data-step="publish">3 · Publish</button>
-    </div>
-
-    <section class="nstep" id="stepConnect" role="tabpanel" aria-labelledby="stepConnectBtn" data-step="connect">
-      <h3>Connect ntfy</h3>
-      <p class="nlead">
-        Alerts go through <a href="https://ntfy.sh" target="_blank" rel="noopener">ntfy</a>, a free push service.
-        Pick a private topic, subscribe on your phone, then send a test.
-      </p>
-
-      <div class="topic-row">
-        <input type="password" id="topicInput" placeholder="doomsday-seats-7f3k2j9xq4"
-               autocomplete="off" spellcheck="false" aria-label="ntfy topic name">
-        <button class="btn" id="topicReveal" type="button" aria-pressed="false">Show</button>
-        <button class="btn" id="topicGenerate" type="button">Generate</button>
-      </div>
-
-      <div class="topic-links">
-        <a class="mini" id="topicOpen" href="https://ntfy.sh" target="_blank" rel="noopener">Open topic ↗</a>
-        <button class="mini" id="topicCopy" type="button">Copy topic</button>
-      </div>
-
-      <div class="nstep-actions">
-        <button class="btn primary" id="testBtn" type="button">Send test</button>
-        <span class="notify-msg" id="testMsg" role="status" aria-live="polite"></span>
-      </div>
-
-      <details class="notify-detail">
-        <summary>How to subscribe</summary>
-        <ol class="steps">
-          <li>Install the <strong>ntfy app</strong> (Android / iOS), or open ntfy.sh in a browser.</li>
-          <li>Subscribe to the topic above. The topic name is the password — keep it private.</li>
-          <li>Allow notifications, then send the test.</li>
-        </ol>
-      </details>
-    </section>
-
-    <section class="nstep" id="stepRules" role="tabpanel" aria-labelledby="stepRulesBtn" data-step="rules" hidden>
-      <h3>Choose what to watch</h3>
-      <div class="nsum" id="ruleSummary"></div>
-
-      <fieldset class="set-block">
-        <legend class="set-label">Theatres <span class="set-hint" id="theatreCount"></span></legend>
-        <div class="theatre-grid" id="alertTheatres"></div>
-        <div class="set-quick">
-          <button class="mini" id="selAllTheatres" type="button">All</button>
-          <button class="mini" id="selNoneTheatres" type="button">None</button>
-          <button class="mini" id="selDefaultTheatres" type="button">Default 4</button>
-        </div>
-      </fieldset>
-
-      <div class="set-block">
-        <span class="set-label">Notify me about</span>
-        <label class="switch-row">
-          <input type="checkbox" id="alertNewScreenings" checked>
-          <span class="switch" aria-hidden="true"></span>
-          <span class="switch-label">New screenings
-            <span class="switch-sub">Showtimes Cineplex adds later. They still appear on the site when this is off.</span>
-          </span>
-        </label>
-      </div>
-
-      <fieldset class="set-block">
-        <legend class="set-label">Never alert for these formats <span class="set-hint">everything else alerts</span></legend>
-        <div class="chips" id="alertFormats"></div>
-        <button class="mini" id="clearFormats" type="button" hidden>Clear</button>
-      </fieldset>
-
-      <div class="set-block">
-        <span class="set-label" id="thresholdLabel">Alert when good seats open at once</span>
-        <div class="threshold-row">
-          <button class="step-btn" id="thresholdMinus" type="button" aria-label="Decrease threshold">−</button>
-          <input type="number" id="alertThreshold" min="1" max="50" step="1" value="1" aria-labelledby="thresholdLabel">
-          <button class="step-btn" id="thresholdPlus" type="button" aria-label="Increase threshold">+</button>
-          <div class="preset-row">
-            <button class="mini" data-threshold="1" type="button">1</button>
-            <button class="mini" data-threshold="2" type="button">2</button>
-            <button class="mini" data-threshold="4" type="button">4</button>
-          </div>
-        </div>
-        <p class="set-hint" id="thresholdHint"></p>
-      </div>
-
-      <fieldset class="set-block">
-        <legend class="set-label">Send as urgent <span class="set-hint">breaks through silent / DND</span></legend>
-        <div class="chips" id="priorityDates"></div>
-        <button class="mini" id="clearPriority" type="button">None</button>
-      </fieldset>
-    </section>
-
-    <section class="nstep" id="stepPublish" role="tabpanel" aria-labelledby="stepPublishBtn" data-step="publish" hidden>
-      <h3>Publish</h3>
-      <p class="nlead">
-        This page cannot write to the repo. Save a draft here, then commit the JSON and set the secret once.
-      </p>
-
-      <table class="publish-map">
-        <thead><tr><th>What</th><th>Lives in</th><th>Read by</th></tr></thead>
-        <tbody>
-          <tr><td>Topic</td><td><code>NTFY_TOPIC</code> secret</td><td><code>notify.mjs</code></td></tr>
-          <tr><td>Rules</td><td><code>public/data/alert-config.json</code></td><td>this page + <code>notify.mjs</code></td></tr>
-        </tbody>
-      </table>
-
-      <div class="publish-actions">
-        <button class="btn primary" id="saveConfig" type="button">Save on this device</button>
-        <button class="btn" id="copyConfig" type="button">Copy JSON</button>
-        <button class="btn" id="downloadConfig" type="button">Download</button>
-        <a class="btn" id="openGitHubConfig" href="https://github.com/matthewacole/SixFingerGauntlet/edit/main/public/data/alert-config.json" target="_blank" rel="noopener">Open GitHub file ↗</a>
-        <a class="btn" id="openGitHubSecret" href="https://github.com/matthewacole/SixFingerGauntlet/settings/secrets/actions" target="_blank" rel="noopener">Set NTFY_TOPIC ↗</a>
-      </div>
-      <p class="notify-msg" id="configMsg" role="status" aria-live="polite"></p>
-
-      <div class="draft-note" id="draftNote" hidden>
-        <strong>Local draft</strong> — not yet in the repo.
-        <button class="mini" id="discardDraft" type="button">Discard</button>
-      </div>
-
-      <details class="notify-detail">
-        <summary>Preview JSON <span class="cfg-badge" id="cfgBadge"></span></summary>
-        <pre class="cfg-view" id="cfgView"></pre>
-      </details>
-
-      <div class="alert-preview" id="alertPreview"></div>
-    </section>
-
-    <details class="notify-detail">
-      <summary>What triggers an alert</summary>
-      <ul>
-        <li>A <strong>new showtime</strong> or a <strong>new date</strong> appears — unless <em>New screenings</em> is switched off.</li>
-        <li>If a new showtime is listed before tickets are purchasable, you get a <strong>heads-up first</strong>, then a second ping when seats actually start selling. The site shows a 15-minute <em>checking</em> countdown in the meantime.</li>
-        <li>A showtime <strong>disappears</strong> for two refreshes in a row — a brief Cineplex flicker stays quiet.</li>
-        <li>Good seats in one showing jump by <strong><span id="thresholdText">1</span> or more</strong> at once.</li>
-        <li>Only the theatres ticked above push alerts. The rest still appear on the site.</li>
-        <li>Formats marked <em>never alert</em> are skipped, even if seats open up.</li>
-        <li>Dates marked <em>urgent</em> ring through silent mode. Other dates arrive normally.</li>
-        <li>Dec 17–21 only. One batched message per refresh, never one per theatre.</li>
-        <li>If a refresh fails, the next run resets its baseline instead of firing a false alert.</li>
-      </ul>
-    </details>
-  </div>
-</section>
 
 <footer class="foot">
   <p>
-    <strong>Filtered rows:</strong> double-letter rows (<code>AA</code>, <code>BB</code>…) are hidden,
-    plus every wheelchair and companion seat. Yonge-Dundas AVX&nbsp;#7 has no double-letter rows,
-    so rows <code>A–G</code> are filtered there instead.
-    Filtered seats are shown dimmed so you keep your bearings — they don’t count toward “good seats”.
-  </p>
-  <p>
-    <strong>Difficulty</strong> reflects how many good seats are open for your group and how full
-    the room is. More seats and more space make it easier; a nearly full room can still be hard even
-    when seats are left. Hover or focus a rating to see why.
+    <strong>What this is:</strong> a catalogue of Cineplex films and events with future release dates,
+    plus every screening currently on sale at the same 13 theatres as the other tabs. A title stays
+    in <em>catalogue-only</em> mode until Cineplex marks at least one local screening as purchasable
+    online — no invented times, and no seat alerts.
   </p>
   <p class="fine">
-    This is an unofficial, non-commercial fan project. It is not affiliated with, endorsed by, or
-    sponsored by Cineplex, Marvel, or Disney, and it does not sell tickets — bookings happen on
-    cineplex.com. Seat data is fetched from Cineplex’s public API and may be delayed or wrong, so
-    always confirm on Cineplex before you rely on it.
+    Refreshed twice an hour. Posters, titles, release dates, and links come from Cineplex’s own
+    showtime API. A catalogue listing is not a promise that a title will play in Toronto; only
+    “On sale now” titles have confirmed local screenings. Not affiliated with Cineplex.
   </p>
 </footer>
 
-<div class="modal" id="modal" hidden>
-  <div class="modal-backdrop" data-close></div>
-  <div class="modal-panel" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
-    <button class="modal-x" data-close aria-label="Close">×</button>
-    <h2 id="modalTitle">Seat map</h2>
-    <p class="modal-sub" id="modalSub"></p>
-    <p class="modal-diff" id="modalDiff"></p>
-    <div class="map-legend" id="modalLegend"></div>
-    <div class="map-scroll"><div class="seatmap" id="seatmap"></div></div>
-    <section class="tl" id="modalTimeline" hidden>
-      <div class="tl-head">
-        <span class="tl-title">Good seats over time</span>
-        <span class="tl-note" id="modalTimelineNote"></span>
-      </div>
-      <div class="tl-chart" id="modalTimelineChart"></div>
-      <div class="tl-rows" id="modalTimelineRows"></div>
-    </section>
-    <div class="modal-foot">
-      <a class="btn" id="modalBook" target="_blank" rel="noopener">Book on Cineplex ↗</a>
-    </div>
-  </div>
-</div>
-
-<div class="diff-tip" id="diffTip" role="tooltip" hidden></div>
-
-<script src="app.js" type="module"></script>
+<script src="upcoming.js"></script>
 </body>
 </html>

@@ -213,7 +213,7 @@ function renderBoard() {
       </p>
       <p class="art-last-ping">
         ${lastPing ? `Last Artificial ping: <strong>${esc(stamp(Date.parse(lastPing.at)))} ET</strong> · ${Number(lastPing.count) || 0} screening(s)` : "No Artificial pings sent yet."}
-        <a href="index.html#notify">Open notification setup ↗</a>
+        <a href="history.html">Notification setup was archived with Doomsday ↗</a>
       </p>
     </section>`;
 }

@@ -1,0 +1,86 @@
+# Update the static site twice an hour.
+#
+# Replaces the old self-chaining 5/10/15-minute watcher chain. The Doomsday
+# tracker is sunset; its data is frozen as a historical record. Each run builds
+# the upcoming catalogue and polls the smaller Artificial watch, commits any
+# changed data, and deploys the public folder to GitHub Pages.
+
+name: Update site
+
+on:
+  schedule:
+    # Times are UTC. GitHub's scheduler is best-effort, so avoid the top of
+    # the hour: 17 and 47 past keeps runs away from the busiest slot.
+    - cron: "17,47 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: site-update
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment_retry.outputs.page_url || steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Build upcoming catalogue
+        run: node scripts/upcoming.mjs
+
+      - name: Poll Artificial screenings
+        continue-on-error: true
+        run: node scripts/artificial.mjs
+
+      - name: Send Artificial bookable alerts
+        if: always()
+        env:
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+        run: node scripts/notify-artificial.mjs
+
+      - name: Commit only on change
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No changes — nothing to commit."
+          else
+            git commit -m "update: $(date -u +'%Y-%m-%d %H:%M UTC')"
+            git push
+          fi
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: public
+
+      # GitHub occasionally serves "Found 0 artifact(s)" for a few seconds
+      # after upload; retry once instead of leaving the site stale.
+      - id: deployment
+        uses: actions/deploy-pages@v4
+        continue-on-error: true
+
+      - name: Wait for artifact metadata
+        if: steps.deployment.outcome == 'failure'
+        run: sleep 25
+
+      - id: deployment_retry
+        if: steps.deployment.outcome == 'failure'
+        uses: actions/deploy-pages@v4
+
+      - name: Fail if both deploys failed
+        if: steps.deployment.outcome == 'failure' && steps.deployment_retry.outcome == 'failure'
+        run: exit 1
