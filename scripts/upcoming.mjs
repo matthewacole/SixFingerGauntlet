@@ -28,8 +28,8 @@ class FetchError extends Error {
   }
 }
 
-async function getJson(url) {
-  const res = await fetch(url, { headers: HEADERS });
+async function getJson(url, timeoutMs = 20000) {
+  const res = await fetch(url, { headers: HEADERS, signal: AbortSignal.timeout(timeoutMs) });
   if (res.status === 204 || res.status === 404) return null;
   if (!res.ok) throw new FetchError(`HTTP ${res.status}`, res.status);
   return res.json();
@@ -84,9 +84,31 @@ function posterOf(item) {
   );
 }
 
+function ratingInfoOf(item) {
+  const ratings = Array.isArray(item.ratings) ? item.ratings : [];
+  const chosen = ratings.find((r) => r?.provinceCode === "ON") || ratings[0];
+  const warnings = [...new Set(ratings.flatMap((r) => (Array.isArray(r?.warnings) ? r.warnings : [])))].filter(Boolean);
+  return {
+    rating: String(chosen?.rating ?? "").trim(),
+    ratingDescription: String(chosen?.ratingDescription ?? "").trim(),
+    contentWarnings: warnings,
+  };
+}
+
+// Cineplex returns a Brightcove reference ID, not a playable URL. A public
+// player iframe resolves it directly, so no policy key or extra API call is
+// needed on the site. This is the ad-free player Cineplex exposes in its bundle.
+function trailerUrl(ref) {
+  const id = String(ref ?? "").trim();
+  if (!id) return null;
+  return `https://players.brightcove.net/823022174001/D4C5Q0axA_default/index.html?videoId=${encodeURIComponent(id)}`;
+}
+
 function catalogueItem(item, kind) {
   const id = String(item.id ?? "");
   if (!id || !item.name) return null;
+  const ratingInfo = ratingInfoOf(item);
+  const runtime = Number(item.runtimeInMinutes);
   return {
     key: `${kind === "event" ? "e" : "m"}-${id}`,
     kind,
@@ -94,15 +116,75 @@ function catalogueItem(item, kind) {
     name: String(item.name),
     slug: String(item.filmUrl ?? ""),
     releaseDate: isoDate(item.releaseDate),
-    runtime: Number(item.runtimeInMinutes) || null,
+    // Cineplex uses 999-style values as placeholders for announced titles
+    // whose runtime has not been set yet.
+    runtime: runtime > 0 && runtime < 600 ? runtime : null,
     genres: Array.isArray(item.genres) ? item.genres.filter(Boolean) : [],
-    rating: String(item.localRating ?? item.ratingDescription ?? ""),
+    rating: ratingInfo.rating || String(item.localRating ?? item.ratingDescription ?? ""),
+    ratingDescription: ratingInfo.ratingDescription,
+    contentWarnings: ratingInfo.contentWarnings,
     language: String(item.language ?? ""),
+    distributor: String(item.distributor ?? "").trim(),
     poster: posterOf(item),
     detailUrl: String(item.detailPageUrl ?? ""),
     hasPosterImage: Boolean(item.hasPosterImage),
+    trailer: trailerUrl(item.brightcoveVideoId),
+    synopsis: "",
+    starring: "",
+    director: "",
+    producers: "",
+    writers: "",
+    advisory: "",
     isUpcoming: isoDate(item.releaseDate) >= todayEastern(),
   };
+}
+
+// /v1/movies/details is the only catalogue endpoint with synopsis, cast and
+// credits. It works for events too, even though /v1/events/details does not.
+async function enrichWithDetails(titles) {
+  let failures = 0;
+  await pool(titles, CONCURRENCY, async (meta) => {
+    let detail = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        detail = await getJson(
+          `${THEATRICAL}/v1/movies/details?Id=${encodeURIComponent(meta.id)}`,
+          15000,
+        );
+        break;
+      } catch (err) {
+        if (attempt === 1) {
+          failures++;
+          console.warn(`details failed for ${meta.name} (${meta.id}): ${err.message}`);
+          return;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 600));
+      }
+    }
+    if (!detail) return;
+
+    const detailRuntime = Number(detail.runtimeInMinutes);
+    if (detailRuntime > 0 && detailRuntime < 600) meta.runtime = detailRuntime;
+
+    const synopsis = String(detail.synopsis ?? "").trim();
+    if (synopsis) meta.synopsis = synopsis;
+
+    const trailer = trailerUrl(detail.brightCoveVideoId ?? detail.brightcoveVideoId);
+    if (trailer) meta.trailer = trailer;
+
+    const ratingInfo = ratingInfoOf(detail);
+    if (ratingInfo.rating) meta.rating = ratingInfo.rating;
+    if (ratingInfo.ratingDescription) meta.ratingDescription = ratingInfo.ratingDescription;
+    if (ratingInfo.contentWarnings.length) meta.contentWarnings = ratingInfo.contentWarnings;
+
+    for (const field of ["starring", "director", "producers", "writers", "warning"]) {
+      const value = String(detail[field] ?? "").trim();
+      if (!value) continue;
+      if (field === "warning") meta.advisory = value;
+      else meta[field] = value;
+    }
+  });
+  return failures;
 }
 
 function bookingUrl(meta, session, theatreId) {
@@ -275,6 +357,8 @@ async function main() {
     });
   }
 
+  const detailFailures = await enrichWithDetails(titles);
+
   titles.sort((a, b) => {
     if (a.state !== b.state) return a.state === "on-sale" ? -1 : 1;
     return a.releaseDate.localeCompare(b.releaseDate) || a.name.localeCompare(b.name);
@@ -293,9 +377,12 @@ async function main() {
       events: titles.filter((t) => t.kind === "event").length,
       onSale: titles.filter((t) => t.state === "on-sale").length,
       catalogueOnly: titles.filter((t) => t.state === "catalogue").length,
+      withSynopsis: titles.filter((t) => t.synopsis).length,
+      withTrailer: titles.filter((t) => t.trailer).length,
       localSessions: sweep.sessions.length,
       showtimeRequests: sweep.jobs,
       failedShowtimeRequests: sweep.failures,
+      failedDetailRequests: detailFailures,
     },
     titles,
   };
@@ -306,9 +393,13 @@ async function main() {
   console.log(
     `Upcoming: ${data.stats.films} films, ${data.stats.events} events; ` +
       `${data.stats.onSale} on sale (${data.stats.localSessions} local sessions), ` +
-      `${data.stats.catalogueOnly} catalogue-only.`,
+      `${data.stats.catalogueOnly} catalogue-only; ` +
+      `${data.stats.withSynopsis} descriptions, ${data.stats.withTrailer} trailers.`,
   );
-  console.log(`Upcoming: ${sweep.jobs} showtime requests, ${sweep.failures} failed.`);
+  console.log(
+    `Upcoming: ${sweep.jobs} showtime requests (${sweep.failures} failed), ` +
+      `${titles.length} detail requests (${detailFailures} failed).`,
+  );
   console.log(`Wrote ${path.relative(ROOT, DATA_PATH)}`);
 }
 

@@ -131,6 +131,52 @@ function screeningHtml(t) {
   }).join("");
 }
 
+function detailHtml(t) {
+  const facts = [];
+  if (t.rating) {
+    facts.push(["Rating", t.ratingDescription ? `${t.rating} — ${t.ratingDescription}` : t.rating, "wide"]);
+  }
+  if (t.runtime) facts.push(["Runtime", `${t.runtime} min`]);
+  facts.push(["Release", dayLabel(t.releaseDate)]);
+  facts.push(["Type", t.kind === "event" ? "Event" : "Film"]);
+  if (t.genres?.length) facts.push(["Genre", t.genres.join(", ")]);
+  if (t.language) facts.push(["Language", t.language]);
+  if (t.distributor) facts.push(["Distributor", t.distributor]);
+
+  const credits = [
+    ["Director", t.director],
+    ["Starring", t.starring],
+    ["Writers", t.writers],
+    ["Producers", t.producers],
+  ].filter(([, value]) => value);
+
+  const advisory = [
+    t.contentWarnings?.length ? `Content warnings: ${t.contentWarnings.join(", ")}` : "",
+    t.advisory ? `Advisory: ${t.advisory}` : "",
+  ].filter(Boolean);
+
+  return `<div class="up-detail">
+    ${t.synopsis
+      ? `<p class="up-synopsis">${esc(t.synopsis)}</p>`
+      : `<p class="up-none">No description available from Cineplex yet.</p>`}
+    ${t.trailer ? `<button class="up-trailer-btn" type="button" data-trailer="${esc(t.trailer)}" data-title="${esc(t.name)}" aria-label="Watch the ${esc(t.name)} trailer"><span aria-hidden="true">▶</span> Watch trailer</button>` : ""}
+    <dl class="up-facts">
+      ${facts.map(([label, value, className]) => `<div${className ? ` class="${className}"` : ""}><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>`).join("")}
+    </dl>
+    ${advisory.length
+      ? advisory.map((line) => `<p class="up-advisory">${esc(line)}</p>`).join("")
+      : ""}
+    ${credits.length
+      ? `<dl class="up-credits">${credits.map(([label, value]) => `<div><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>`).join("")}</dl>`
+      : ""}
+    <div class="up-screenings">
+      <h3 class="up-body-head">Local screenings</h3>
+      ${screeningHtml(t)}
+    </div>
+  </div>
+  <p class="up-links"><a href="${esc(titleUrl(t))}" target="_blank" rel="noopener">Cineplex details ↗</a></p>`;
+}
+
 function cardHtml(t) {
   const poster = t.poster
     ? `<img class="up-poster" src="${esc(t.poster)}" alt="" loading="lazy" referrerpolicy="no-referrer">`
@@ -145,7 +191,7 @@ function cardHtml(t) {
       ${poster}
       <div class="up-card-main">
         <div class="up-card-top">
-          <a class="up-title" href="${esc(titleUrl(t))}" target="_blank" rel="noopener">${esc(t.name)}</a>
+          <span class="up-title">${esc(t.name)}</span>
           <span class="up-pill ${onSale ? "on" : ""}">${onSale ? "ON SALE" : "CATALOGUE"}</span>
         </div>
         <div class="up-meta">
@@ -157,10 +203,59 @@ function cardHtml(t) {
       </div>
     </summary>
     <div class="up-card-body">
-      ${screeningHtml(t)}
-      <p class="up-links"><a href="${esc(titleUrl(t))}" target="_blank" rel="noopener">Cineplex details ↗</a></p>
+      ${detailHtml(t)}
     </div>
   </details>`;
+}
+
+function ensureTrailerModal() {
+  if ($("#upTrailerModal")) return;
+  const modal = document.createElement("div");
+  modal.className = "up-modal";
+  modal.id = "upTrailerModal";
+  modal.hidden = true;
+  modal.innerHTML = `<div class="up-modal-box" role="dialog" aria-modal="true" aria-labelledby="upTrailerTitle">
+    <div class="up-modal-head">
+      <strong class="up-modal-title" id="upTrailerTitle"></strong>
+      <button type="button" class="up-modal-close" aria-label="Close trailer">✕</button>
+    </div>
+    <div class="up-modal-frame"></div>
+    <p class="up-modal-note">Trailer via Cineplex / Brightcove</p>
+  </div>`;
+  document.body.appendChild(modal);
+  modal.addEventListener("click", (e) => {
+    if (e.target === modal) closeTrailer();
+  });
+  modal.querySelector(".up-modal-close").addEventListener("click", closeTrailer);
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !modal.hidden) closeTrailer();
+  });
+}
+
+function openTrailer(url, title) {
+  ensureTrailerModal();
+  const modal = $("#upTrailerModal");
+  const frame = modal.querySelector(".up-modal-frame");
+  modal.querySelector(".up-modal-title").textContent = title;
+  frame.innerHTML = "";
+  const iframe = document.createElement("iframe");
+  iframe.src = url;
+  iframe.title = `${title} trailer`;
+  iframe.allow = "autoplay; encrypted-media; fullscreen; picture-in-picture";
+  iframe.allowFullscreen = true;
+  iframe.referrerPolicy = "strict-origin-when-cross-origin";
+  frame.appendChild(iframe);
+  modal.hidden = false;
+  document.body.classList.add("up-modal-open");
+  modal.querySelector(".up-modal-close").focus();
+}
+
+function closeTrailer() {
+  const modal = $("#upTrailerModal");
+  if (!modal) return;
+  modal.hidden = true;
+  modal.querySelector(".up-modal-frame").innerHTML = "";
+  document.body.classList.remove("up-modal-open");
 }
 
 function renderControls() {
@@ -271,10 +366,16 @@ function render() {
       render();
     });
   }
+  for (const btn of main.querySelectorAll(".up-trailer-btn")) {
+    btn.addEventListener("click", () => {
+      openTrailer(btn.dataset.trailer, btn.dataset.title);
+    });
+  }
 }
 
 async function boot() {
   try {
+    ensureTrailerModal();
     const res = await fetch("data/upcoming.json", { cache: "no-store" });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     state.data = await res.json();
