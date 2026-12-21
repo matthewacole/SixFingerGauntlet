@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-21T01:27:08.687Z",
+  "generatedAt": "2026-12-21T01:29:10.037Z",
   "film": {
     "id": 34362,
     "slug": "avengers-doomsday",
@@ -165,12 +165,14 @@
       "notOnSale": false,
       "counts": {
         "total": 137,
-        "open": 31,
+        "open": 32,
         "filtered": 37,
         "openFiltered": 31,
         "broken": 0,
-        "runs": [],
-        "goodSeats": 0
+        "runs": [
+          1
+        ],
+        "goodSeats": 1
       },
       "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=457253&VistaHOCategoryCode=0000000001&LocationId=7130&IsSeriesShowtime=False&utm_medium=showtimesapi",
       "firstSeen": "2026-12-15T21:39:50.905Z",
@@ -373,7 +375,7 @@
       "notOnSale": false,
       "counts": {
         "total": 304,
-        "open": 114,
+        "open": 111,
         "filtered": 54,
         "openFiltered": 54,
         "broken": 0,
@@ -383,13 +385,11 @@
           9,
           8,
           6,
-          2,
-          1,
           1,
           1,
           1
         ],
-        "goodSeats": 60
+        "goodSeats": 57
       },
       "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=577080&VistaHOCategoryCode=0000000001&LocationId=7260&IsSeriesShowtime=False&utm_medium=showtimesapi",
       "firstSeen": "2026-12-16T02:42:39.973Z",
@@ -414,7 +414,7 @@
       "notOnSale": false,
       "counts": {
         "total": 424,
-        "open": 315,
+        "open": 314,
         "filtered": 239,
         "openFiltered": 239,
         "broken": 0,
@@ -432,7 +432,7 @@
           4,
           3
         ],
-        "goodSeats": 76
+        "goodSeats": 75
       },
       "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=379750&VistaHOCategoryCode=0000000001&LocationId=7404&IsSeriesShowtime=False&utm_medium=showtimesapi",
       "firstSeen": "2026-12-16T07:45:53.465Z",
@@ -500,7 +500,7 @@
       "notOnSale": false,
       "counts": {
         "total": 252,
-        "open": 137,
+        "open": 132,
         "filtered": 96,
         "openFiltered": 96,
         "broken": 0,
@@ -508,17 +508,17 @@
           6,
           6,
           4,
-          4,
-          3,
           2,
           2,
           2,
           2,
+          2,
+          1,
           1,
           1,
           1
         ],
-        "goodSeats": 41
+        "goodSeats": 36
       },
       "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=457245&VistaHOCategoryCode=0000000001&LocationId=7130&IsSeriesShowtime=False&utm_medium=showtimesapi",
       "firstSeen": "2026-12-15T21:39:50.905Z",
@@ -710,7 +710,7 @@
       "notOnSale": false,
       "counts": {
         "total": 150,
-        "open": 103,
+        "open": 101,
         "filtered": 2,
         "openFiltered": 2,
         "broken": 0,
@@ -723,12 +723,12 @@
           6,
           5,
           5,
-          5,
           4,
+          3,
           2,
           2
         ],
-        "goodSeats": 101
+        "goodSeats": 99
       },
       "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=302041&VistaHOCategoryCode=0000000001&LocationId=7240&IsSeriesShowtime=False&utm_medium=showtimesapi",
       "firstSeen": "2026-12-20T13:41:12.945Z",
@@ -957,7 +957,7 @@
       "notOnSale": false,
       "counts": {
         "total": 375,
-        "open": 266,
+        "open": 264,
         "filtered": 114,
         "openFiltered": 114,
         "broken": 0,
@@ -975,7 +975,7 @@
           6,
           4
         ],
-        "goodSeats": 152
+        "goodSeats": 150
       },
       "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=182795&VistaHOCategoryCode=0000000001&LocationId=7298&IsSeriesShowtime=False&utm_medium=showtimesapi",
       "firstSeen": "2026-12-03T18:39:27.116Z",
@@ -1518,7 +1518,7 @@
       "notOnSale": false,
       "counts": {
         "total": 287,
-        "open": 199,
+        "open": 197,
         "filtered": 80,
         "openFiltered": 80,
         "broken": 1,
@@ -1531,12 +1531,12 @@
           7,
           6,
           6,
-          6,
           5,
+          4,
           4,
           4
         ],
-        "goodSeats": 119
+        "goodSeats": 117
       },
       "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=254554&VistaHOCategoryCode=0000000001&LocationId=7115&IsSeriesShowtime=False&utm_medium=showtimesapi",
       "firstSeen": "1970-01-01T00:00:00.000Z",
@@ -1596,9 +1596,9 @@
       "notOnSale": false,
       "counts": {
         "total": 247,
-        "open": 76,
+        "open": 74,
         "filtered": 73,
-        "openFiltered": 73,
+        "openFiltered": 71,
         "broken": 0,
         "runs": [
           1,
@@ -1630,7 +1630,7 @@
       "notOnSale": false,
       "counts": {
         "total": 327,
-        "open": 216,
+        "open": 217,
         "filtered": 202,
         "openFiltered": 200,
         "broken": 0,
@@ -1643,9 +1643,10 @@
           1,
           1,
           1,
+          1,
           1
         ],
-        "goodSeats": 16
+        "goodSeats": 17
       },
       "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=379249&VistaHOCategoryCode=0000000001&LocationId=7404&IsSeriesShowtime=False&utm_medium=showtimesapi",
       "firstSeen": "2026-12-03T22:30:19.728Z",
@@ -1670,12 +1671,12 @@
       "notOnSale": false,
       "counts": {
         "total": 211,
-        "open": 48,
+        "open": 47,
         "filtered": 40,
         "openFiltered": 40,
         "broken": 0,
         "runs": [
-          2,
+          1,
           1,
           1,
           1,
@@ -1683,7 +1684,7 @@
           1,
           1
         ],
-        "goodSeats": 8
+        "goodSeats": 7
       },
       "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=407190&VistaHOCategoryCode=0000000001&LocationId=7199&IsSeriesShowtime=False&utm_medium=showtimesapi",
       "firstSeen": "1970-01-01T00:00:00.000Z",
@@ -1708,7 +1709,7 @@
       "notOnSale": false,
       "counts": {
         "total": 350,
-        "open": 159,
+        "open": 157,
         "filtered": 102,
         "openFiltered": 102,
         "broken": 1,
@@ -1723,10 +1724,10 @@
           2,
           2,
           2,
-          2,
+          1,
           1
         ],
-        "goodSeats": 57
+        "goodSeats": 55
       },
       "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=548590&VistaHOCategoryCode=0000000001&LocationId=7408&IsSeriesShowtime=False&utm_medium=showtimesapi",
       "firstSeen": "2026-12-04T22:38:44.817Z",
@@ -1905,7 +1906,7 @@
       "notOnSale": false,
       "counts": {
         "total": 226,
-        "open": 68,
+        "open": 67,
         "filtered": 66,
         "openFiltered": 61,
         "broken": 0,
@@ -1915,10 +1916,9 @@
           1,
           1,
           1,
-          1,
           1
         ],
-        "goodSeats": 7
+        "goodSeats": 6
       },
       "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=310517&VistaHOCategoryCode=0000000001&LocationId=7406&IsSeriesShowtime=False&utm_medium=showtimesapi",
       "firstSeen": "1970-01-01T00:00:00.000Z",
@@ -1943,7 +1943,7 @@
       "notOnSale": false,
       "counts": {
         "total": 306,
-        "open": 127,
+        "open": 126,
         "filtered": 56,
         "openFiltered": 56,
         "broken": 12,
@@ -1952,7 +1952,7 @@
           16,
           12,
           6,
-          4,
+          2,
           2,
           2,
           1,
@@ -1961,7 +1961,7 @@
           1,
           1
         ],
-        "goodSeats": 71
+        "goodSeats": 70
       },
       "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=485709&VistaHOCategoryCode=0000000001&LocationId=7253&IsSeriesShowtime=False&utm_medium=showtimesapi",
       "firstSeen": "2026-12-03T19:46:01.832Z",
@@ -2060,7 +2060,7 @@
       "notOnSale": false,
       "counts": {
         "total": 163,
-        "open": 122,
+        "open": 120,
         "filtered": 55,
         "openFiltered": 55,
         "broken": 0,
@@ -2078,7 +2078,7 @@
           3,
           2
         ],
-        "goodSeats": 67
+        "goodSeats": 65
       },
       "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=486645&VistaHOCategoryCode=0000000001&LocationId=7253&IsSeriesShowtime=False&utm_medium=showtimesapi",
       "firstSeen": "2026-12-19T15:36:42.656Z",
@@ -2103,14 +2103,14 @@
       "notOnSale": false,
       "counts": {
         "total": 246,
-        "open": 204,
+        "open": 202,
         "filtered": 72,
         "openFiltered": 48,
         "broken": 0,
         "runs": [
-          10,
           9,
           8,
+          6,
           6,
           3,
           2,
@@ -2121,7 +2121,7 @@
           2,
           2
         ],
-        "goodSeats": 156
+        "goodSeats": 154
       },
       "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=183172&VistaHOCategoryCode=0000000001&LocationId=7298&IsSeriesShowtime=False&utm_medium=showtimesapi",
       "firstSeen": "2026-12-16T03:32:20.268Z",
@@ -2237,9 +2237,9 @@
       "notOnSale": false,
       "counts": {
         "total": 323,
-        "open": 134,
+        "open": 132,
         "filtered": 156,
-        "openFiltered": 134,
+        "openFiltered": 132,
         "broken": 0,
         "runs": [],
         "goodSeats": 0
@@ -2458,7 +2458,7 @@
       "notOnSale": false,
       "counts": {
         "total": 383,
-        "open": 153,
+        "open": 151,
         "filtered": 96,
         "openFiltered": 95,
         "broken": 1,
@@ -2476,7 +2476,7 @@
           1,
           1
         ],
-        "goodSeats": 58
+        "goodSeats": 56
       },
       "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=476669&VistaHOCategoryCode=0000000001&LocationId=7253&IsSeriesShowtime=False&utm_medium=showtimesapi",
       "firstSeen": "1970-01-01T00:00:00.000Z",
@@ -2520,7 +2520,7 @@
           2,
           2,
           2,
-          2
+          1
         ],
         "goodSeats": 54
       },
@@ -2691,7 +2691,7 @@
       "notOnSale": false,
       "counts": {
         "total": 313,
-        "open": 297,
+        "open": 296,
         "filtered": 78,
         "openFiltered": 78,
         "broken": 4,
@@ -2700,16 +2700,16 @@
           17,
           17,
           17,
+          11,
           9,
           7,
           7,
           6,
           6,
           4,
-          4,
           4
         ],
-        "goodSeats": 219
+        "goodSeats": 218
       },
       "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=460711&VistaHOCategoryCode=0000000001&LocationId=7402&IsSeriesShowtime=False&utm_medium=showtimesapi",
       "firstSeen": "2026-12-16T16:35:28.670Z",
@@ -3553,7 +3553,7 @@
       "notOnSale": false,
       "counts": {
         "total": 378,
-        "open": 235,
+        "open": 231,
         "filtered": 135,
         "openFiltered": 135,
         "broken": 7,
@@ -3561,17 +3561,17 @@
           7,
           7,
           7,
-          6,
-          6,
           5,
           5,
           5,
+          5,
+          4,
           4,
           4,
           4,
           4
         ],
-        "goodSeats": 100
+        "goodSeats": 96
       },
       "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=548596&VistaHOCategoryCode=0000000004&LocationId=7408&IsSeriesShowtime=False&utm_medium=showtimesapi",
       "firstSeen": "2026-12-04T22:34:15.178Z",
@@ -5513,7 +5513,7 @@
       "notOnSale": false,
       "counts": {
         "total": 237,
-        "open": 231,
+        "open": 228,
         "filtered": 64,
         "openFiltered": 64,
         "broken": 1,
@@ -5523,15 +5523,15 @@
           16,
           13,
           11,
-          10,
           7,
+          6,
           6,
           5,
           4,
           4,
           4
         ],
-        "goodSeats": 167
+        "goodSeats": 164
       },
       "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=549335&VistaHOCategoryCode=0000000001&LocationId=7408&IsSeriesShowtime=False&utm_medium=showtimesapi",
       "firstSeen": "2026-12-16T00:40:19.932Z",
@@ -5896,7 +5896,7 @@
       "notOnSale": false,
       "counts": {
         "total": 344,
-        "open": 321,
+        "open": 318,
         "filtered": 96,
         "openFiltered": 96,
         "broken": 0,
@@ -5910,11 +5910,11 @@
           6,
           6,
           6,
-          6,
+          5,
           5,
           5
         ],
-        "goodSeats": 225
+        "goodSeats": 222
       },
       "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=549341&VistaHOCategoryCode=0000000001&LocationId=7408&IsSeriesShowtime=False&utm_medium=showtimesapi",
       "firstSeen": "2026-12-16T00:40:19.932Z",
@@ -5983,25 +5983,25 @@
       "notOnSale": false,
       "counts": {
         "total": 292,
-        "open": 262,
+        "open": 261,
         "filtered": 56,
         "openFiltered": 56,
         "broken": 1,
         "runs": [
           22,
           22,
-          22,
           12,
           11,
+          11,
+          10,
           10,
           8,
           6,
           4,
           3,
-          3,
           3
         ],
-        "goodSeats": 206
+        "goodSeats": 205
       },
       "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=486484&VistaHOCategoryCode=0000000004&LocationId=7253&IsSeriesShowtime=False&utm_medium=showtimesapi",
       "firstSeen": "2026-12-16T04:49:13.517Z",
@@ -6026,7 +6026,7 @@
       "notOnSale": false,
       "counts": {
         "total": 390,
-        "open": 362,
+        "open": 363,
         "filtered": 74,
         "openFiltered": 74,
         "broken": 0,
@@ -6038,13 +6038,13 @@
           15,
           14,
           9,
+          8,
           7,
           6,
           6,
-          5,
           5
         ],
-        "goodSeats": 288
+        "goodSeats": 289
       },
       "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=460727&VistaHOCategoryCode=0000000001&LocationId=7402&IsSeriesShowtime=False&utm_medium=showtimesapi",
       "firstSeen": "2026-12-16T16:38:20.883Z",
@@ -7420,7 +7420,7 @@
       "notOnSale": false,
       "counts": {
         "total": 323,
-        "open": 155,
+        "open": 154,
         "filtered": 156,
         "openFiltered": 147,
         "broken": 0,
@@ -7430,10 +7430,9 @@
           1,
           1,
           1,
-          1,
           1
         ],
-        "goodSeats": 8
+        "goodSeats": 7
       },
       "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=371986&VistaHOCategoryCode=0000000001&LocationId=7404&IsSeriesShowtime=False&utm_medium=showtimesapi",
       "firstSeen": "1970-01-01T00:00:00.000Z",
@@ -7668,7 +7667,7 @@
       "notOnSale": false,
       "counts": {
         "total": 480,
-        "open": 109,
+        "open": 107,
         "filtered": 53,
         "openFiltered": 48,
         "broken": 0,
@@ -7686,7 +7685,7 @@
           2,
           2
         ],
-        "goodSeats": 61
+        "goodSeats": 59
       },
       "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=452071&VistaHOCategoryCode=0000000004&LocationId=7402&IsSeriesShowtime=False&utm_medium=showtimesapi",
       "firstSeen": "1970-01-01T00:00:00.000Z",
@@ -7747,13 +7746,13 @@
       "notOnSale": false,
       "counts": {
         "total": 156,
-        "open": 94,
+        "open": 92,
         "filtered": 25,
         "openFiltered": 25,
         "broken": 0,
         "runs": [
           15,
-          15,
+          10,
           4,
           4,
           3,
@@ -7765,7 +7764,7 @@
           3,
           3
         ],
-        "goodSeats": 69
+        "goodSeats": 67
       },
       "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=258931&VistaHOCategoryCode=0000000001&LocationId=7115&IsSeriesShowtime=False&utm_medium=showtimesapi",
       "firstSeen": "2026-12-16T02:24:32.996Z",
@@ -8554,7 +8553,7 @@
       "notOnSale": false,
       "counts": {
         "total": 344,
-        "open": 266,
+        "open": 265,
         "filtered": 96,
         "openFiltered": 96,
         "broken": 0,
@@ -8572,7 +8571,7 @@
           5,
           4
         ],
-        "goodSeats": 170
+        "goodSeats": 169
       },
       "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=549365&VistaHOCategoryCode=0000000001&LocationId=7408&IsSeriesShowtime=False&utm_medium=showtimesapi",
       "firstSeen": "2026-12-16T00:40:19.932Z",
@@ -8597,7 +8596,7 @@
       "notOnSale": false,
       "counts": {
         "total": 252,
-        "open": 224,
+        "open": 217,
         "filtered": 96,
         "openFiltered": 96,
         "broken": 0,
@@ -8607,15 +8606,15 @@
           15,
           15,
           10,
-          10,
-          10,
           9,
           7,
+          7,
+          6,
           6,
           5,
           4
         ],
-        "goodSeats": 128
+        "goodSeats": 121
       },
       "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=457288&VistaHOCategoryCode=0000000001&LocationId=7130&IsSeriesShowtime=False&utm_medium=showtimesapi",
       "firstSeen": "2026-12-15T21:39:50.905Z",
@@ -9874,7 +9873,7 @@
       "notOnSale": false,
       "counts": {
         "total": 287,
-        "open": 134,
+        "open": 133,
         "filtered": 105,
         "openFiltered": 105,
         "broken": 0,
@@ -9889,10 +9888,9 @@
           2,
           1,
           1,
-          1,
           1
         ],
-        "goodSeats": 29
+        "goodSeats": 28
       },
       "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=456325&VistaHOCategoryCode=0000000001&LocationId=7130&IsSeriesShowtime=False&utm_medium=showtimesapi",
       "firstSeen": "2026-12-03T19:37:09.122Z",
@@ -10040,7 +10038,7 @@
       "notOnSale": false,
       "counts": {
         "total": 556,
-        "open": 436,
+        "open": 430,
         "filtered": 83,
         "openFiltered": 83,
         "broken": 0,
@@ -10055,10 +10053,10 @@
           10,
           7,
           7,
-          6,
+          5,
           5
         ],
-        "goodSeats": 353
+        "goodSeats": 347
       },
       "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=460215&VistaHOCategoryCode=0000000001&LocationId=7402&IsSeriesShowtime=False&utm_medium=showtimesapi",
       "firstSeen": "2026-12-14T15:40:41.492Z",
@@ -10408,9 +10406,9 @@
       "notOnSale": false,
       "counts": {
         "total": 57,
-        "open": 6,
+        "open": 8,
         "filtered": 10,
-        "openFiltered": 6,
+        "openFiltered": 8,
         "broken": 0,
         "runs": [],
         "goodSeats": 0
@@ -10667,7 +10665,7 @@
       "notOnSale": false,
       "counts": {
         "total": 247,
-        "open": 133,
+        "open": 135,
         "filtered": 73,
         "openFiltered": 73,
         "broken": 0,
@@ -10679,11 +10677,12 @@
           5,
           3,
           2,
+          2,
           1,
           1,
           1
         ],
-        "goodSeats": 60
+        "goodSeats": 62
       },
       "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=576952&VistaHOCategoryCode=0000000001&LocationId=7260&IsSeriesShowtime=False&utm_medium=showtimesapi",
       "firstSeen": "2026-12-16T02:52:19.766Z",
@@ -13167,7 +13166,7 @@
       "notOnSale": false,
       "counts": {
         "total": 399,
-        "open": 196,
+        "open": 194,
         "filtered": 139,
         "openFiltered": 138,
         "broken": 5,
@@ -13185,7 +13184,7 @@
           1,
           1
         ],
-        "goodSeats": 58
+        "goodSeats": 56
       },
       "bookingUrl": "https://www.cineplex.com/Movie/avengers-doomsday?deepLinkToSession=true&filmSlug=avengers-doomsday&VistaSessionId=538412&VistaHOCategoryCode=0000000001&LocationId=7408&IsSeriesShowtime=False&utm_medium=showtimesapi",
       "firstSeen": "1970-01-01T00:00:00.000Z",
